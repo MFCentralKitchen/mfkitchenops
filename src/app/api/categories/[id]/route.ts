@@ -27,7 +27,7 @@ export async function PATCH(
       fields.isActive = encodeFirestoreValue(body.isActive);
       mask.push('updateMask.fieldPaths=isActive');
     }
-    const res = await fetch(`${CK_FIRESTORE_BASE}/inventoryCategory/${encodeURIComponent(id)}?${mask.join('&')}`, {
+    const res = await fetch(`${CK_FIRESTORE_BASE}/ops_categories/${encodeURIComponent(id)}?${mask.join('&')}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ fields }),
@@ -49,7 +49,7 @@ export async function DELETE(
 
   try {
     const { id } = await context.params;
-    const res = await fetch(`${CK_FIRESTORE_BASE}/inventoryCategory/${encodeURIComponent(id)}`, {
+    const res = await fetch(`${CK_FIRESTORE_BASE}/ops_categories/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
     if (!res.ok) return NextResponse.json({ error: 'Category delete failed' }, { status: res.status });

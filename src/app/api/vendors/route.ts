@@ -21,8 +21,11 @@ const DEFAULT_VENDORS = [
 
 export async function GET() {
   try {
-    const docs = await fetchCollection('ck_vendors', 150).catch(() => []);
-    const customNames = docs
+    const [opsDocs, legacyDocs] = await Promise.all([
+      fetchCollection('ops_vendors', 150).catch(() => []),
+      fetchCollection('ck_vendors', 150).catch(() => []),
+    ]);
+    const customNames = [...opsDocs, ...legacyDocs]
       .map((d) => String(d.name ?? '').trim())
       .filter(Boolean);
     const merged = Array.from(new Set([...DEFAULT_VENDORS, ...customNames])).sort((a, b) =>
@@ -52,7 +55,7 @@ export async function POST(request: NextRequest) {
       createdAt: encodeFirestoreValue(new Date().toISOString()),
     };
 
-    const res = await fetch(`${CK_FIRESTORE_BASE}/ck_vendors`, {
+    const res = await fetch(`${CK_FIRESTORE_BASE}/ops_vendors`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ fields }),

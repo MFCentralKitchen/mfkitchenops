@@ -29,6 +29,7 @@ export async function POST(request: NextRequest) {
       brand: String(body.brand ?? 'Madras Flavours'),
       vendor: String(body.vendor ?? 'Madras Flavours'),
       categoryId: String(body.categoryId ?? ''),
+      categoryName: body.categoryName ? String(body.categoryName) : '',
       units: String(body.units ?? 'kg'),
       availableQuantity: Number(body.availableQuantity ?? 0),
       quantity: String(body.availableQuantity ?? 0),
@@ -37,6 +38,7 @@ export async function POST(request: NextRequest) {
       ckMappedItemId: body.ckMappedItemId ? String(body.ckMappedItemId) : null,
       ckMappedPackingTypeId: body.ckMappedPackingTypeId ? String(body.ckMappedPackingTypeId) : null,
       manualEntry: true,
+      opsOnly: true,
       isActive: body.isActive !== false,
       createdAt: now,
       updatedAt: now,
@@ -47,7 +49,7 @@ export async function POST(request: NextRequest) {
       fields[k] = encodeFirestoreValue(v);
     }
 
-    const res = await fetch(`${CK_FIRESTORE_BASE}/inventoryItems`, {
+    const res = await fetch(`${CK_FIRESTORE_BASE}/ops_inventory_items`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ fields }),
@@ -60,6 +62,8 @@ export async function POST(request: NextRequest) {
         { status: res.status }
       );
     }
+    const created = (await res.json().catch(() => ({}))) as { name?: string };
+    const createdId = created.name?.split('/').pop() ?? docId;
 
     invalidateTrackingCache();
     void recordAuditLog({
@@ -68,11 +72,11 @@ export async function POST(request: NextRequest) {
       action: 'Inventory Item Added',
       module: 'Inventory',
       entity: title,
-      entityId: docId,
-      details: `Added ${title} (${payload.availableQuantity} ${payload.units} @ £${Number(payload.price).toFixed(2)})`,
+      entityId: createdId,
+      details: `Added MadrasOps item ${title} (${payload.availableQuantity} ${payload.units} @ £${Number(payload.price).toFixed(2)})`,
       severity: 'info',
     });
-    return NextResponse.json({ ok: true, id: docId });
+    return NextResponse.json({ ok: true, id: createdId });
   } catch (err) {
     console.error('Error creating inventory item:', err);
     return NextResponse.json(

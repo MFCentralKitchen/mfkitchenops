@@ -168,6 +168,7 @@ export default function ItemPicker({
             brand: selectedVendor || 'Madras Flavours',
             vendor: selectedVendor || 'Madras Flavours',
             categoryId: chosenCatId || '',
+            categoryName: chosenCatName,
             units: customForm.unit,
             availableQuantity: 0,
             price: Number(customForm.unitCost) || 0,

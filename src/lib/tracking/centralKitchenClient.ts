@@ -154,7 +154,9 @@ interface SharedCatalog {
   recipeDocs: Record<string, unknown>[];
   ckInvDocs: Record<string, unknown>[];
   storeItemDocs: Record<string, unknown>[];
+  opsItemDocs: Record<string, unknown>[];
   categoryDocs: Record<string, unknown>[];
+  opsCategoryDocs: Record<string, unknown>[];
   dispatchDocs: Record<string, unknown>[];
   expiresAt: number;
 }
@@ -201,7 +203,9 @@ async function getSharedCatalog(forceRefresh = false): Promise<SharedCatalog> {
     recipeDocs,
     ckInvDocs,
     storeItemDocs,
+    opsItemDocs,
     categoryDocs,
+    opsCategoryDocs,
     dispatchDocs,
   ] = await Promise.all([
     fetchCollection('users', 100),
@@ -237,7 +241,9 @@ async function getSharedCatalog(forceRefresh = false): Promise<SharedCatalog> {
     fetchCollection('ck_recipes', 200),
     fetchCollection('ck_inventory', 300),
     fetchCollection('inventoryItems', 300),
+    fetchCollection('ops_inventory_items', 200).catch(() => []),
     fetchCollection('inventoryCategory', 100),
+    fetchCollection('ops_categories', 100).catch(() => []),
     runQuery({
       from: [{ collectionId: 'ck_stock_out' }],
       orderBy: [{ field: { fieldPath: 'createdAt' }, direction: 'DESCENDING' }],
@@ -252,7 +258,9 @@ async function getSharedCatalog(forceRefresh = false): Promise<SharedCatalog> {
     recipeDocs,
     ckInvDocs,
     storeItemDocs,
+    opsItemDocs,
     categoryDocs,
+    opsCategoryDocs,
     dispatchDocs,
     expiresAt: Date.now() + CACHE_TTL_MS,
   };
@@ -315,10 +323,16 @@ export async function getTrackingSnapshot(
     stockInDocs,
     recipeDocs,
     ckInvDocs,
-    storeItemDocs,
+    storeItemDocs: rawStoreItemDocs,
+    opsItemDocs,
     categoryDocs,
+    opsCategoryDocs,
     dispatchDocs,
   } = catalog;
+  const storeItemDocs: Record<string, unknown>[] = [
+    ...rawStoreItemDocs,
+    ...opsItemDocs.map((o): Record<string, unknown> => ({ ...o, manualEntry: true })),
+  ];
 
   const restaurants: RestaurantOption[] = userDocs
     .map((u) => {
@@ -357,7 +371,7 @@ export async function getTrackingSnapshot(
 
   // Lookup maps
   const categoryNameById = new Map<string, string>();
-  for (const c of categoryDocs) {
+  for (const c of [...categoryDocs, ...opsCategoryDocs]) {
     categoryNameById.set(str(c.id), str(c.category || c.name || 'Uncategorized'));
   }
 
@@ -1001,7 +1015,7 @@ export async function getTrackingSnapshot(
       name: title || str(ckItem?.name, 'Item'),
       brand: str(s.brand, 'Madras Flavours'),
       vendor: str(s.vendor, 'Madras Flavours'),
-      category: categoryNameById.get(str(s.categoryId)) ?? 'General',
+      category: str(s.categoryName) || (categoryNameById.get(str(s.categoryId)) ?? 'General'),
       categoryId: str(s.categoryId) || undefined,
       isActive: s.isActive !== false,
       ckItemId: ckId,
@@ -1519,7 +1533,10 @@ export async function getTrackingSnapshot(
     restaurants,
     restaurantComparison,
     ckInventoryCatalog,
-    storeCategories: categoryDocs
+    storeCategories: [...categoryDocs, ...opsCategoryDocs]
+      .map((c) => ({ id: str(c.id), name: str(c.category || c.name, 'General') }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    opsCategories: opsCategoryDocs
       .map((c) => ({ id: str(c.id), name: str(c.category || c.name, 'General') }))
       .sort((a, b) => a.name.localeCompare(b.name)),
     fetchedAt: new Date().toISOString(),
@@ -1576,7 +1593,7 @@ export async function getTrackingSnapshot(
           brand: str(s.brand, 'Madras Flavours'),
           vendor: str(s.vendor, 'Madras Flavours'),
           categoryId: str(s.categoryId),
-          category: categoryNameById.get(str(s.categoryId)) ?? 'General',
+          category: str(s.categoryName) || (categoryNameById.get(str(s.categoryId)) ?? 'General'),
           units: str(s.units, 'Each'),
           availableQuantity: num(s.availableQuantity),
           soldQuantity: num(s.soldQuantity),

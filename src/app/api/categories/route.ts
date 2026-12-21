@@ -11,7 +11,7 @@ import { SESSION_COOKIE_NAME, verifySessionToken } from '@/lib/auth/sessionCooki
 
 export async function GET() {
   try {
-    const docs = await fetchCollection('inventoryCategory', 100);
+    const docs = await fetchCollection('ops_categories', 100).catch(() => []);
     const categories = docs.map((d) => ({
       id: String(d.id),
       name: String(d.category || d.name || 'Category'),
@@ -42,7 +42,7 @@ export async function POST(request: NextRequest) {
       createdAt: encodeFirestoreValue(new Date().toISOString()),
     };
 
-    const res = await fetch(`${CK_FIRESTORE_BASE}/inventoryCategory`, {
+    const res = await fetch(`${CK_FIRESTORE_BASE}/ops_categories`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ fields }),

@@ -93,6 +93,7 @@ export default function InventoryPage() {
   const ckCatalog = data?.ckInventoryCatalog ?? [];
   const inventoryData = data?.inventory ?? [];
   const storeCategories = data?.storeCategories ?? [];
+  const opsCategories = data?.opsCategories ?? [];
   const pendingOrders = useMemo(
     () => (data?.orders ?? []).filter((o) => o.orderStatus.toLowerCase() === 'pending'),
     [data?.orders]
@@ -960,9 +961,9 @@ export default function InventoryPage() {
           >
             <div className="flex items-center justify-between mb-4">
               <div>
-                <h2 className="section-title">Manage Inventory Categories</h2>
+                <h2 className="section-title">Manage MadrasOps Categories</h2>
                 <p style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>
-                  Synced with Central Kitchen `inventoryCategory` collection
+                  Saved strictly inside MadrasOps (`ops_categories`) — never affects MF-kitchen-web
                 </p>
               </div>
               <button type="button" className="btn-ghost" onClick={() => setCatOpen(false)}>
@@ -1006,10 +1007,10 @@ export default function InventoryPage() {
             </div>
 
             <div className="space-y-2">
-              {storeCategories.length === 0 ? (
-                <p style={{ fontSize: 12.5, color: 'var(--muted-foreground)' }}>No categories found.</p>
+              {opsCategories.length === 0 ? (
+                <p style={{ fontSize: 12.5, color: 'var(--muted-foreground)' }}>No custom MadrasOps categories added yet.</p>
               ) : (
-                storeCategories.map((cat) => (
+                opsCategories.map((cat) => (
                   <div
                     key={cat.id}
                     className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg"

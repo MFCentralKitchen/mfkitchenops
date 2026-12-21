@@ -63,7 +63,11 @@ export async function PATCH(
       return NextResponse.json({ error: 'No valid fields to update' }, { status: 400 });
     }
 
-    const url = `${CK_FIRESTORE_BASE}/inventoryItems/${encodeURIComponent(id)}?${maskParams.join('&')}`;
+    const opsCheck = await fetch(`${CK_FIRESTORE_BASE}/ops_inventory_items/${encodeURIComponent(id)}`, {
+      cache: 'no-store',
+    });
+    const targetCollection = opsCheck.ok ? 'ops_inventory_items' : 'inventoryItems';
+    const url = `${CK_FIRESTORE_BASE}/${targetCollection}/${encodeURIComponent(id)}?${maskParams.join('&')}`;
     const res = await fetch(url, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -161,7 +165,11 @@ export async function DELETE(
 
   try {
     const { id } = await context.params;
-    const res = await fetch(`${CK_FIRESTORE_BASE}/inventoryItems/${encodeURIComponent(id)}`, {
+    const opsCheck = await fetch(`${CK_FIRESTORE_BASE}/ops_inventory_items/${encodeURIComponent(id)}`, {
+      cache: 'no-store',
+    });
+    const targetCollection = opsCheck.ok ? 'ops_inventory_items' : 'inventoryItems';
+    const res = await fetch(`${CK_FIRESTORE_BASE}/${targetCollection}/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
 

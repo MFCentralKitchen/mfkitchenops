@@ -375,6 +375,7 @@ export interface HounslowTrackingSnapshot {
   ckInventoryCatalog: CKInventoryOption[];
   menuCatalog: MenuMappingRow[];
   storeCategories: { id: string; name: string }[];
+  opsCategories?: { id: string; name: string }[];
   fetchedAt: string;
   summary: HounslowTrackingSummary;
   orders: HounslowOrder[];
