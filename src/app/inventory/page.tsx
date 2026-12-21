@@ -17,6 +17,8 @@ import {
   Save,
   Tags,
   MinusCircle,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useHounslowTracking, clearTrackingClientCache } from '@/lib/tracking/useHounslowTracking';
@@ -58,6 +60,7 @@ export default function InventoryPage() {
   const [useStockReason, setUseStockReason] = useState('Kitchen Prep');
   const [useStockNotes, setUseStockNotes] = useState('');
   const [savingUseStock, setSavingUseStock] = useState(false);
+  const [expandedBatchItemId, setExpandedBatchItemId] = useState<string | null>(null);
 
   const openUseStockModal = (item: HounslowInventoryRow) => {
     setUseStockItem(item);
@@ -536,24 +539,23 @@ export default function InventoryPage() {
                 <th>Item / Pack Size</th>
                 <th>Vendor</th>
                 <th>Category</th>
-                <th>Accepted Stock</th>
-                <th>Available</th>
-                <th>Unit &amp; Weight Pricing</th>
-                <th>Batch Codes</th>
+                <th>Stock (Left / Acc)</th>
+                <th>Unit Pricing</th>
+                <th>Batches (Leftover)</th>
                 <th>Status</th>
-                <th>Actions</th>
+                <th className="text-right">Actions</th>
               </tr>
             </thead>
             <tbody>
               {loading && inventoryData.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
+                  <td colSpan={8} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
                     Loading inventory…
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
+                  <td colSpan={8} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
                     No inventory items matched your filters.
                   </td>
                 </tr>
@@ -576,107 +578,96 @@ export default function InventoryPage() {
                         ? `${Math.round(item.availableQuantity * item.packMultiplierBase).toLocaleString()} ${pricing.baseUnitLabel}`
                         : `${item.availableQuantity} ${item.unit}`;
 
+                  const lots = item.batchLots ?? [];
+                  const activeLot = lots.find((l) => l.remainingQty > 0) ?? lots[0];
+                  const isExpanded = expandedBatchItemId === item.id;
+
                   return (
-                    <tr key={item.id}>
-                      <td>
-                        <div style={{ fontSize: 13, fontWeight: 600 }}>{item.name}</div>
-                        <div style={{ fontSize: 11, color: 'var(--muted-foreground)', fontFamily: 'monospace' }}>
-                          {item.sku} · 1 {item.unit} = {item.packMultiplierBase} {pricing.baseUnitLabel}
-                        </div>
-                      </td>
-                      <td style={{ fontSize: 12, fontWeight: 500 }}>{item.vendor || 'Madras Flavours'}</td>
-                      <td style={{ fontSize: 12 }}>{item.category}</td>
-                      <td>
-                        <div style={{ fontSize: 13, fontWeight: 700, color: '#166534' }}>
-                          {item.acceptedOrderQty} {item.unit}
-                        </div>
-                        {item.pendingOrderQty > 0 && (
-                          <div style={{ fontSize: 11, color: '#92400E' }}>
-                            +{item.pendingOrderQty} pending
+                    <React.Fragment key={item.id}>
+                      <tr>
+                        <td style={{ maxWidth: 195 }}>
+                          <div style={{ fontSize: 13, fontWeight: 600 }}>{item.name}</div>
+                          <div style={{ fontSize: 11, color: 'var(--muted-foreground)', fontFamily: 'monospace' }}>
+                            {item.sku} · 1 {item.unit} = {item.packMultiplierBase} {pricing.baseUnitLabel}
                           </div>
-                        )}
-                      </td>
-                      <td>
-                        <span
-                          style={{
-                            fontSize: 13,
-                            fontWeight: 700,
-                            color: item.availableQuantity < 0 ? '#991B1B' : 'var(--foreground)',
-                          }}
-                        >
-                          {convertedStockDisplay}
-                        </span>
-                      </td>
-                      <td style={{ fontSize: 12 }}>
-                        <div style={{ fontWeight: 700 }}>
-                          £{item.sellingPrice.toFixed(2)} / {item.unit}
-                        </div>
-                        <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>
-                          £{pricing.pricePerKgOrL.toFixed(2)}/{pricing.majorUnitLabel} · £{pricing.pricePerSmallUnit.toFixed(4)}/{pricing.baseUnitLabel}
-                        </div>
-                      </td>
-                      <td>
-                        <div className="flex flex-col gap-1 max-w-[250px]">
-                          {item.batchLots && item.batchLots.length > 0 ? (
-                            (() => {
-                              const firstActiveIdx = item.batchLots.findIndex((l) => l.remainingQty > 0);
-                              return (
-                                <>
-                                  {item.batchLots.slice(0, 4).map((lot, idx) => {
-                                    const isDeficit = lot.batchCode.startsWith('DEFICIT-');
-                                    const isDepleted = lot.remainingQty <= 0;
-                                    const isFifoNext = idx === firstActiveIdx && !isDepleted;
-                                    const bg = isDeficit
-                                      ? '#FEE2E2'
-                                      : isDepleted
-                                        ? '#F3F4F6'
-                                        : isFifoNext
-                                          ? '#DCFCE7'
-                                          : '#DBEAFE';
-                                    const color = isDeficit
-                                      ? '#991B1B'
-                                      : isDepleted
-                                        ? '#6B7280'
-                                        : isFifoNext
-                                          ? '#166534'
-                                          : '#1E40AF';
-                                    return (
-                                      <Link
-                                        key={lot.lotId}
-                                        href={`/batch-genealogy?batch=${encodeURIComponent(lot.batchCode)}`}
-                                        className="inline-flex items-center justify-between gap-1.5 rounded px-1.5 py-0.5 text-[11px] font-mono font-semibold"
-                                        style={{
-                                          background: bg,
-                                          color,
-                                          textDecoration: isDepleted ? 'line-through' : 'none',
-                                        }}
-                                        title={`Received ${lot.receivedAt.slice(0, 10)} · Used ${lot.usedQty} / ${lot.initialQty} ${lot.unit}`}
-                                      >
-                                        <span>{lot.batchCode}</span>
-                                        <span>
-                                          {lot.remainingQty}/{lot.initialQty} {lot.unit}
-                                          {isFifoNext ? ' · FIFO' : ''}
-                                        </span>
-                                      </Link>
-                                    );
-                                  })}
-                                  {item.batchLots.length > 4 && (
-                                    <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>
-                                      +{item.batchLots.length - 4} more batches
-                                    </span>
-                                  )}
-                                </>
-                              );
-                            })()
+                        </td>
+                        <td style={{ fontSize: 12, fontWeight: 500, whiteSpace: 'nowrap' }}>
+                          {item.vendor || 'Madras Flavours'}
+                        </td>
+                        <td style={{ fontSize: 12 }}>{item.category}</td>
+                        <td style={{ whiteSpace: 'nowrap' }}>
+                          <div
+                            style={{
+                              fontSize: 13,
+                              fontWeight: 700,
+                              color: item.availableQuantity < 0 ? '#991B1B' : 'var(--foreground)',
+                            }}
+                          >
+                            {convertedStockDisplay}
+                          </div>
+                          <div style={{ fontSize: 11, color: '#166534' }}>
+                            Acc: {item.acceptedOrderQty} {item.unit}
+                            {item.pendingOrderQty > 0 && (
+                              <span style={{ color: '#92400E', marginLeft: 4 }}>+{item.pendingOrderQty} pend</span>
+                            )}
+                          </div>
+                        </td>
+                        <td style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+                          <div style={{ fontWeight: 700 }}>
+                            £{item.sellingPrice.toFixed(2)} / {item.unit}
+                          </div>
+                          <div style={{ fontSize: 10.5, color: 'var(--muted-foreground)' }}>
+                            £{pricing.pricePerKgOrL.toFixed(2)}/{pricing.majorUnitLabel} · £{pricing.pricePerSmallUnit.toFixed(4)}/{pricing.baseUnitLabel}
+                          </div>
+                        </td>
+                        <td>
+                          {lots.length > 0 && activeLot ? (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setExpandedBatchItemId(isExpanded ? null : item.id)}
+                                className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-mono font-semibold whitespace-nowrap border cursor-pointer"
+                                style={{
+                                  background: activeLot.batchCode.startsWith('DEFICIT-')
+                                    ? '#FEE2E2'
+                                    : activeLot.remainingQty > 0
+                                      ? '#DCFCE7'
+                                      : '#F3F4F6',
+                                  borderColor: activeLot.batchCode.startsWith('DEFICIT-')
+                                    ? '#FECACA'
+                                    : activeLot.remainingQty > 0
+                                      ? '#86EFAC'
+                                      : '#E5E7EB',
+                                  color: activeLot.batchCode.startsWith('DEFICIT-')
+                                    ? '#991B1B'
+                                    : activeLot.remainingQty > 0
+                                      ? '#166534'
+                                      : '#6B7280',
+                                }}
+                                title="Click to inspect leftover quantity per batch"
+                              >
+                                <span>{activeLot.batchCode}</span>
+                                <span>· {activeLot.remainingQty} left</span>
+                                {lots.length > 1 && (
+                                  <span
+                                    className="rounded px-1 text-[10px]"
+                                    style={{ background: 'rgba(0,0,0,0.08)' }}
+                                  >
+                                    +{lots.length - 1}
+                                  </span>
+                                )}
+                                {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                              </button>
+                            </div>
                           ) : item.batchCodes.length === 0 ? (
                             <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Unmapped</span>
                           ) : (
                             <div className="flex flex-wrap gap-1">
-                              {item.batchCodes.slice(0, 3).map((code) => (
+                              {item.batchCodes.slice(0, 2).map((code) => (
                                 <Link
                                   key={code}
                                   href={`/batch-genealogy?batch=${encodeURIComponent(code)}`}
-                                  className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-mono font-semibold"
+                                  className="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-mono font-semibold whitespace-nowrap"
                                   style={{
                                     background: code.startsWith('DEFICIT-') ? '#FEE2E2' : '#DCFCE7',
                                     color: code.startsWith('DEFICIT-') ? '#991B1B' : '#166534',
@@ -686,85 +677,173 @@ export default function InventoryPage() {
                                   {code}
                                 </Link>
                               ))}
-                              {item.batchCodes.length > 3 && (
-                                <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>
-                                  +{item.batchCodes.length - 3}
-                                </span>
-                              )}
                             </div>
                           )}
-                        </div>
-                      </td>
-                      <td>
-                        <span
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 4,
-                            padding: '2px 8px',
-                            borderRadius: 4,
-                            fontSize: 11,
-                            fontWeight: 600,
-                            background: st.bg,
-                            color: st.text,
-                          }}
-                        >
-                          {item.status === 'deficit' && <AlertTriangle size={10} />}
-                          {st.label}
-                        </span>
-                      </td>
-                      <td>
-                        <div className="flex items-center gap-1">
-                          {item.availableQuantity > 0 && (
-                            <button
-                              type="button"
-                              className="btn-secondary"
-                              style={{
-                                padding: '4px 8px',
-                                fontSize: 11.5,
-                                background: '#FEF2F2',
-                                borderColor: '#FECACA',
-                                color: '#991B1B',
-                              }}
-                              onClick={() => openUseStockModal(item)}
-                              title="Use Stock strictly in FIFO batch order"
-                            >
-                              <MinusCircle size={12} /> Use Stock
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="btn-secondary"
-                            style={{ padding: '4px 8px', fontSize: 11.5 }}
-                            onClick={() => openCalculator(item)}
-                            title="Quantity & Unit Price Calculator (g/kg/Box)"
+                        </td>
+                        <td style={{ whiteSpace: 'nowrap' }}>
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                              padding: '2px 8px',
+                              borderRadius: 4,
+                              fontSize: 11,
+                              fontWeight: 600,
+                              background: st.bg,
+                              color: st.text,
+                            }}
                           >
-                            <Calculator size={12} /> Qty Price
-                          </button>
-                          {item.storefrontItemId && (
-                            <>
+                            {item.status === 'deficit' && <AlertTriangle size={10} />}
+                            {st.label}
+                          </span>
+                        </td>
+                        <td className="text-right" style={{ whiteSpace: 'nowrap' }}>
+                          <div className="inline-flex items-center gap-1">
+                            {item.availableQuantity > 0 && (
                               <button
                                 type="button"
                                 className="btn-secondary"
-                                style={{ padding: '4px 8px', fontSize: 11.5 }}
-                                onClick={() => openEditModal(item)}
+                                style={{
+                                  padding: '4px 7px',
+                                  fontSize: 11.5,
+                                  background: '#FEF2F2',
+                                  borderColor: '#FECACA',
+                                  color: '#991B1B',
+                                }}
+                                onClick={() => openUseStockModal(item)}
+                                title="Use Stock (FIFO batch deduction)"
                               >
-                                <Edit3 size={12} /> Edit
+                                <MinusCircle size={12} /> Use
                               </button>
-                              <button
-                                type="button"
-                                className="btn-ghost"
-                                style={{ padding: 5, color: '#991B1B' }}
-                                onClick={() => void handleDeleteItem(item)}
-                                title="Delete item"
+                            )}
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              style={{ padding: '4px 6px' }}
+                              onClick={() => openCalculator(item)}
+                              title="Quantity & Unit Price Calculator (g/kg/Box)"
+                            >
+                              <Calculator size={13} />
+                            </button>
+                            {item.storefrontItemId && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  style={{ padding: '4px 6px' }}
+                                  onClick={() => openEditModal(item)}
+                                  title="Edit item"
+                                >
+                                  <Edit3 size={13} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-ghost"
+                                  style={{ padding: '4px 5px', color: '#991B1B' }}
+                                  onClick={() => void handleDeleteItem(item)}
+                                  title="Delete item"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+
+                      {isExpanded && lots.length > 0 && (
+                        <tr style={{ background: '#F8FAFC' }}>
+                          <td colSpan={8} style={{ padding: '10px 16px' }}>
+                            <div
+                              className="rounded-lg overflow-hidden border"
+                              style={{ borderColor: 'var(--border)', background: '#FFFFFF' }}
+                            >
+                              <div
+                                className="flex items-center justify-between px-3 py-2 border-b text-xs font-semibold"
+                                style={{ borderColor: 'var(--border)', background: '#F1F5F9' }}
                               >
-                                <Trash2 size={13} />
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
+                                <span>Batch-wise Leftover Quantities (FIFO Order) · {item.name}</span>
+                                <span style={{ color: '#166534' }}>
+                                  Total Leftover: {item.availableQuantity} {item.unit}
+                                </span>
+                              </div>
+                              <table className="w-full text-xs">
+                                <thead>
+                                  <tr style={{ borderBottom: '1px solid var(--border)', color: 'var(--muted-foreground)' }}>
+                                    <th className="text-left px-3 py-1.5 font-semibold">Batch Code</th>
+                                    <th className="text-left px-3 py-1.5 font-semibold">Source &amp; Received</th>
+                                    <th className="text-right px-3 py-1.5 font-semibold">Initial Qty</th>
+                                    <th className="text-right px-3 py-1.5 font-semibold">Used Qty</th>
+                                    <th className="text-right px-3 py-1.5 font-semibold">Leftover Qty</th>
+                                    <th className="text-right px-3 py-1.5 font-semibold">FIFO Status</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {lots.map((lot, idx) => {
+                                    const firstActiveIdx = lots.findIndex((l) => l.remainingQty > 0);
+                                    const isDepleted = lot.remainingQty <= 0;
+                                    const isFifoNext = idx === firstActiveIdx && !isDepleted;
+                                    return (
+                                      <tr
+                                        key={lot.lotId}
+                                        style={{
+                                          borderBottom: idx < lots.length - 1 ? '1px solid var(--border)' : 'none',
+                                          opacity: isDepleted ? 0.65 : 1,
+                                        }}
+                                      >
+                                        <td className="px-3 py-2 font-mono font-bold">
+                                          <Link
+                                            href={`/batch-genealogy?batch=${encodeURIComponent(lot.batchCode)}`}
+                                            style={{ color: 'var(--primary)', textDecoration: 'none' }}
+                                          >
+                                            {lot.batchCode}
+                                          </Link>
+                                        </td>
+                                        <td className="px-3 py-2" style={{ color: 'var(--muted-foreground)' }}>
+                                          {lot.sourceRef || lot.sourceType} · {(lot.receivedAt || '').slice(0, 10) || '—'}
+                                        </td>
+                                        <td className="px-3 py-2 text-right font-medium">
+                                          {lot.initialQty} {lot.unit}
+                                        </td>
+                                        <td className="px-3 py-2 text-right" style={{ color: lot.usedQty > 0 ? '#991B1B' : 'var(--muted-foreground)' }}>
+                                          {lot.usedQty > 0 ? `-${lot.usedQty} ${lot.unit}` : '0'}
+                                        </td>
+                                        <td
+                                          className="px-3 py-2 text-right font-bold"
+                                          style={{ color: isDepleted ? '#6B7280' : '#166534' }}
+                                        >
+                                          {lot.remainingQty} {lot.unit}
+                                        </td>
+                                        <td className="px-3 py-2 text-right">
+                                          <span
+                                            className="inline-block rounded px-1.5 py-0.5 text-[10.5px] font-semibold"
+                                            style={{
+                                              background: isDepleted
+                                                ? '#F3F4F6'
+                                                : isFifoNext
+                                                  ? '#DCFCE7'
+                                                  : '#DBEAFE',
+                                              color: isDepleted
+                                                ? '#6B7280'
+                                                : isFifoNext
+                                                  ? '#166534'
+                                                  : '#1E40AF',
+                                            }}
+                                          >
+                                            {isDepleted ? 'Depleted' : isFifoNext ? 'FIFO #1 (Next)' : 'Queued'}
+                                          </span>
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
                   );
                 })
               )}
