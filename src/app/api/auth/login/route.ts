@@ -17,6 +17,37 @@ function pickColor(seed: string): string {
   return COLOR_PALETTE[sum % COLOR_PALETTE.length];
 }
 
+interface PortalAccountDef {
+  id: string;
+  role: string;
+  roleKey: RoleKey;
+  name: string;
+  email: string;
+  password: string;
+  initials: string;
+  color: string;
+  restaurant: string | null;
+  restaurantId: string | null;
+  isCentralKitchen?: boolean;
+  isSuperAdmin?: boolean;
+}
+
+const PORTAL_ACCOUNTS: PortalAccountDef[] = [
+  { id: 'cred-owner', role: 'Business Owner', roleKey: 'superadmin', name: 'Rajesh Kumar', email: 'owner@madrasflavours.co.uk', password: 'MF@Owner2026', initials: 'RK', color: '#ED1C24', restaurant: null, restaurantId: null, isSuperAdmin: true },
+  { id: 'cred-kitchen', role: 'Kitchen Manager', roleKey: 'kitchen_admin', name: 'Priya Sharma', email: 'kitchen@madrasflavours.co.uk', password: 'MF@Kitchen2026', initials: 'PS', color: '#168447', restaurant: null, restaurantId: null, isCentralKitchen: true },
+  { id: 'cred-finance', role: 'Finance / Auditor', roleKey: 'finance', name: 'Vikram Nair', email: 'finance@madrasflavours.co.uk', password: 'MF@Finance2026', initials: 'VN', color: '#7C3AED', restaurant: null, restaurantId: null },
+  { id: 'siwJnQooDjEYtCJ7elZT', role: 'Restaurant Manager', roleKey: 'restaurant_manager', name: 'Anita Menon', email: 'hounslow@madrasflavours.co.uk', password: 'MF@Hounslow2026', initials: 'AM', color: '#2563EB', restaurant: 'Madras Flavours Hounslow', restaurantId: 'siwJnQooDjEYtCJ7elZT' },
+  { id: 'WdcpzwNetIHilsDux7p6', role: 'Restaurant Manager', roleKey: 'restaurant_manager', name: 'Suresh Pillai', email: 'reading@madrasflavours.co.uk', password: 'MF@Reading2026', initials: 'SP', color: '#0EA5E9', restaurant: 'Madras Flavours Reading', restaurantId: 'WdcpzwNetIHilsDux7p6' },
+  { id: 'F0aN8EgpOsNLAW4wD8e2', role: 'Restaurant Manager', roleKey: 'restaurant_manager', name: 'Kumar Rajan', email: 'dartford@madrasflavours.co.uk', password: 'MF@Dartford2026', initials: 'KR', color: '#D97706', restaurant: 'Madras Flavours Dartford', restaurantId: 'F0aN8EgpOsNLAW4wD8e2' },
+  { id: '45a5u1GLzhpeSSfGKY0I', role: 'Restaurant Manager', roleKey: 'restaurant_manager', name: 'Meena Lakshmi', email: 'leicester@madrasflavours.co.uk', password: 'MF@Leicester2026', initials: 'ML', color: '#DB2777', restaurant: 'Madras Flavours Leicester', restaurantId: '45a5u1GLzhpeSSfGKY0I' },
+  { id: 'ZblfDvGVuho8wQnuiap2', role: 'Restaurant Manager', roleKey: 'restaurant_manager', name: 'Lakshmi Narayanan', email: 'sangeetha.hounslow@madrasflavours.co.uk', password: 'MF@SgHounslow2026', initials: 'LN', color: '#0D9488', restaurant: 'Sangeetha Restaurant Hounslow', restaurantId: 'ZblfDvGVuho8wQnuiap2' },
+  { id: 'LGBny3QeRlde4KHhHZuE', role: 'Restaurant Manager', roleKey: 'restaurant_manager', name: 'Ramesh Iyer', email: 'sangeetha.pinner@madrasflavours.co.uk', password: 'MF@SgPinner2026', initials: 'RI', color: '#7C3AED', restaurant: 'Sangeetha Veg Restaurant Pinner', restaurantId: 'LGBny3QeRlde4KHhHZuE' },
+  { id: 'PyeUuzJFB1ECZkiTTHop', role: 'Restaurant Manager', roleKey: 'restaurant_manager', name: 'Deepa Krishnan', email: 'sangeetha.langley@madrasflavours.co.uk', password: 'MF@SgLangley2026', initials: 'DK', color: '#EA580C', restaurant: 'Sangeetha Restaurant Langley', restaurantId: 'PyeUuzJFB1ECZkiTTHop' },
+  { id: 'iHiVQUt7prHAGSSwTeQb', role: 'Restaurant Manager', roleKey: 'restaurant_manager', name: 'Arun Venkat', email: 'sangeetha.bracknell@madrasflavours.co.uk', password: 'MF@SgBracknell2026', initials: 'AV', color: '#65A30D', restaurant: 'Sangeetha Restaurant Bracknell', restaurantId: 'iHiVQUt7prHAGSSwTeQb' },
+  { id: 'lUqRQE83f9HW6unI6gXp', role: 'Restaurant Manager', roleKey: 'restaurant_manager', name: 'Bhavani Shankar', email: 'dosa.tolworth@madrasflavours.co.uk', password: 'MF@DcTolworth2026', initials: 'BS', color: '#BE185D', restaurant: 'Dosa Company Tolworth', restaurantId: 'lUqRQE83f9HW6unI6gXp' },
+  { id: '5J7BLa72mUK7tCaEiWMC', role: 'Restaurant Manager', roleKey: 'restaurant_manager', name: 'Gopal Ramachandran', email: 'dosa.miltonkeynes@madrasflavours.co.uk', password: 'MF@DcMK2026', initials: 'GR', color: '#0369A1', restaurant: 'Dosa Company MK Ltd', restaurantId: '5J7BLa72mUK7tCaEiWMC' },
+];
+
 export async function POST(request: NextRequest) {
   try {
     const body = (await request.json()) as {
@@ -32,15 +63,38 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Email and password are required.' }, { status: 400 });
     }
 
-    const [users, ckUsers, adminUsers] = await Promise.all([
-      fetchCollection('users', 100),
-      fetchCollection('ck_users', 50),
-      fetchCollection('adminUsers', 50),
-    ]);
-
     let matched: VerifiedSessionPayload | null = null;
     const ttlMs = body.rememberMe === false ? 1000 * 60 * 60 * 12 : 1000 * 60 * 60 * 24 * 30;
     const exp = Date.now() + ttlMs;
+
+    // 0. Check MadrasOps role & outlet accounts (hounslow@madrasflavours.co.uk, owner@, kitchen@, finance@, etc.)
+    const portalMatch = PORTAL_ACCOUNTS.find(
+      (a) => a.email.toLowerCase() === identifier && a.password === password
+    );
+    if (portalMatch) {
+      matched = {
+        id: portalMatch.id,
+        role: portalMatch.role,
+        roleKey: portalMatch.roleKey,
+        name: portalMatch.name,
+        email: portalMatch.email,
+        initials: portalMatch.initials,
+        color: portalMatch.color,
+        restaurant: portalMatch.restaurant,
+        restaurantId: portalMatch.restaurantId,
+        isCentralKitchen: portalMatch.isCentralKitchen,
+        isSuperAdmin: portalMatch.isSuperAdmin,
+        exp,
+      };
+    }
+
+    const [users, ckUsers, adminUsers] = matched
+      ? [[], [], []]
+      : await Promise.all([
+          fetchCollection('users', 100),
+          fetchCollection('ck_users', 50),
+          fetchCollection('adminUsers', 50),
+        ]);
 
     // 1. Check Central Kitchen adminUsers
     for (const a of adminUsers) {
