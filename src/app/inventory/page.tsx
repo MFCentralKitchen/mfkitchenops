@@ -1365,7 +1365,8 @@ export default function InventoryPage() {
           onClick={() => !savingUseStock && setUseStockItem(null)}
         >
           <div
-            className="section-card w-full max-w-lg p-6"
+            className="card w-full max-w-lg p-6 rounded-xl shadow-2xl"
+            style={{ background: '#FFFFFF' }}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3 mb-4">

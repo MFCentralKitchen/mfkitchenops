@@ -573,7 +573,7 @@ export default function MenuMappingPage() {
           style={{ background: 'rgba(15, 23, 42, 0.55)' }}
           onClick={() => !submittingEpos && setEposModalOpen(false)}
         >
-          <div className="section-card w-full max-w-md p-6" onClick={(e) => e.stopPropagation()}>
+          <div className="card w-full max-w-md p-6 rounded-xl shadow-2xl" style={{ background: '#FFFFFF' }} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-start justify-between mb-4">
               <div>
                 <h2 style={{ fontSize: 17, fontWeight: 700 }}>Push / Add EPOS Item</h2>
@@ -664,7 +664,7 @@ export default function MenuMappingPage() {
           style={{ background: 'rgba(15, 23, 42, 0.55)' }}
           onClick={() => setEditingMap(null)}
         >
-          <div className="section-card w-full max-w-md p-6" onClick={(e) => e.stopPropagation()}>
+          <div className="card w-full max-w-md p-6 rounded-xl shadow-2xl" style={{ background: '#FFFFFF' }} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-start justify-between mb-4">
               <div>
                 <h2 style={{ fontSize: 17, fontWeight: 700 }}>Edit EPOS Mapping</h2>
