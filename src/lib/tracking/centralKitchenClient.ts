@@ -168,6 +168,8 @@ interface SharedCatalog {
   categoryDocs: Record<string, unknown>[];
   opsCategoryDocs: Record<string, unknown>[];
   dispatchDocs: Record<string, unknown>[];
+  poDocs: Record<string, unknown>[];
+  qpDocs: Record<string, unknown>[];
   expiresAt: number;
 }
 
@@ -217,6 +219,8 @@ async function getSharedCatalog(forceRefresh = false): Promise<SharedCatalog> {
     categoryDocs,
     opsCategoryDocs,
     dispatchDocs,
+    poDocs,
+    qpDocs,
   ] = await Promise.all([
     fetchCollection('users', 100),
     runQuery({
@@ -259,6 +263,8 @@ async function getSharedCatalog(forceRefresh = false): Promise<SharedCatalog> {
       orderBy: [{ field: { fieldPath: 'createdAt' }, direction: 'DESCENDING' }],
       limit: 100,
     }),
+    fetchCollection('ck_purchase_orders', 150).catch(() => []),
+    fetchCollection('ck_quick_purchases', 150).catch(() => []),
   ]);
 
   sharedCatalogCache = {
@@ -272,6 +278,8 @@ async function getSharedCatalog(forceRefresh = false): Promise<SharedCatalog> {
     categoryDocs,
     opsCategoryDocs,
     dispatchDocs,
+    poDocs,
+    qpDocs,
     expiresAt: Date.now() + CACHE_TTL_MS,
   };
   return sharedCatalogCache;
@@ -336,6 +344,8 @@ export async function getTrackingSnapshot(
     categoryDocs,
     opsCategoryDocs,
     dispatchDocs,
+    poDocs,
+    qpDocs,
   } = catalog;
   const storeItemDocs: Record<string, unknown>[] = [
     ...rawStoreItemDocs,
@@ -641,6 +651,131 @@ export async function getTrackingSnapshot(
           ordersByBatchCode.set(alloc.batchCode, list);
         }
       }
+    }
+  }
+
+  // Fold Received Supplier Purchase Orders & Quick Purchases (last 2 days) into Restaurant Accepted Inventory
+  const purchaseMetaByKey = new Map<
+    string,
+    {
+      sku: string;
+      name: string;
+      category: string;
+      vendor: string;
+      unit: string;
+      unitCost: number;
+      expiryDate: string;
+    }
+  >();
+
+  const matchesSelectedScopeName = (rName: string): boolean => {
+    if (isAll) return true;
+    const targetName = restaurantById.get(scopeKey)?.name?.toLowerCase() ?? '';
+    const candidate = rName.toLowerCase();
+    return Boolean(
+      candidate &&
+        targetName &&
+        (targetName.includes(candidate) || candidate.includes(targetName) || candidate === scopeKey.toLowerCase())
+    );
+  };
+
+  for (const po of poDocs) {
+    if (str(po.status).toLowerCase() !== 'received') continue;
+    const day = (str(po.receivedAt) || str(po.createdAt)).slice(0, 10);
+    if (day < cutoffDate) continue;
+    const rName = str(po.restaurant, 'Restaurant');
+    if (!matchesSelectedScopeName(rName)) continue;
+    const grnCode = str(po.grnNumber || po.poNumber || po.id);
+    const vendorName = str(po.vendor, 'Supplier');
+    const rawLines = Array.isArray(po.lines)
+      ? (po.lines as Record<string, unknown>[])
+      : Array.isArray(po.items)
+        ? (po.items as Record<string, unknown>[])
+        : [];
+    for (const l of rawLines) {
+      const qty = num(l.acceptedQty ?? l.receivedQty ?? l.orderedQty);
+      if (qty <= 0) continue;
+      const name = str(l.name, 'Item').trim();
+      const k = str(l.itemId) || name.toLowerCase();
+      const unitCost = num(l.unitCost);
+      const keysToCredit = Array.from(new Set([k, name.toLowerCase()]));
+      for (const kk of keysToCredit) {
+        const entry = scopedItemStats.get(kk) ?? {
+          qty: 0,
+          acceptedQty: 0,
+          pendingQty: 0,
+          value: 0,
+          batchCodes: new Set<string>(),
+          acceptedBatchCodes: new Set<string>(),
+          ckItemId: str(l.itemId) || undefined,
+        };
+        entry.qty += qty;
+        entry.acceptedQty += qty;
+        entry.value += qty * unitCost;
+        if (grnCode) {
+          entry.batchCodes.add(grnCode);
+          entry.acceptedBatchCodes.add(grnCode);
+        }
+        scopedItemStats.set(kk, entry);
+      }
+      const meta = {
+        sku: str(l.sku, grnCode),
+        name,
+        category: str(l.category, 'Purchased Stock'),
+        vendor: vendorName,
+        unit: str(l.unit, 'kg'),
+        unitCost,
+        expiryDate: str(l.expiryDate) || '—',
+      };
+      purchaseMetaByKey.set(k, meta);
+      purchaseMetaByKey.set(name.toLowerCase(), meta);
+    }
+  }
+
+  for (const qp of qpDocs) {
+    const day = str(qp.createdAt).slice(0, 10);
+    if (day < cutoffDate) continue;
+    const rName = str(qp.restaurant, 'Restaurant');
+    if (!matchesSelectedScopeName(rName)) continue;
+    const invCode = str(qp.invoiceNo || qp.id);
+    const rawLines = Array.isArray(qp.lines) ? (qp.lines as Record<string, unknown>[]) : [];
+    for (const l of rawLines) {
+      const qty = num(l.qty);
+      if (qty <= 0) continue;
+      const name = str(l.name, 'Item').trim();
+      const k = str(l.itemId) || name.toLowerCase();
+      const unitCost = num(l.unitCost);
+      const keysToCredit = Array.from(new Set([k, name.toLowerCase()]));
+      for (const kk of keysToCredit) {
+        const entry = scopedItemStats.get(kk) ?? {
+          qty: 0,
+          acceptedQty: 0,
+          pendingQty: 0,
+          value: 0,
+          batchCodes: new Set<string>(),
+          acceptedBatchCodes: new Set<string>(),
+          ckItemId: str(l.itemId) || undefined,
+        };
+        entry.qty += qty;
+        entry.acceptedQty += qty;
+        entry.value += qty * unitCost;
+        if (invCode) {
+          entry.batchCodes.add(invCode);
+          entry.acceptedBatchCodes.add(invCode);
+        }
+        scopedItemStats.set(kk, entry);
+      }
+      const qpMeta = {
+        sku: str(l.sku, invCode),
+        name,
+        category: 'Quick Purchase',
+        vendor: 'Quick Purchase',
+        unit: str(l.unit, 'kg'),
+        unitCost,
+        expiryDate: str(l.expiryDate) || '—',
+      };
+      purchaseMetaByKey.set(k, qpMeta);
+      purchaseMetaByKey.set(name.toLowerCase(), qpMeta);
     }
   }
 
@@ -971,11 +1106,14 @@ export async function getTrackingSnapshot(
     const ckId = str(s.ckMappedItemId) || undefined;
     const title = str(s.title).trim();
     const stat =
+      scopedItemStats.get(str(s.id)) ??
       (ckId ? scopedItemStats.get(ckId) : undefined) ??
       scopedItemStats.get(title.toLowerCase());
 
-    // Exclude un-ordered MFCPU central kitchen catalog entries unless manually added/edited in Restaurant Inventory
-    if (!stat && !Boolean(s.manualEntry)) continue;
+    const hasAcceptedStock = (stat?.acceptedQty ?? 0) > 0;
+    const hasManualPositiveStock = Boolean(s.manualEntry) && num(s.availableQuantity) > 0;
+    // Show strictly items from Accepted Orders / Received POs or explicitly stocked manual entries (never pending orders)
+    if (!hasAcceptedStock && !hasManualPositiveStock) continue;
 
     const ckItem = ckId ? ckInvById.get(ckId) : undefined;
     const wastedQty =
@@ -984,9 +1122,9 @@ export async function getTrackingSnapshot(
       wastageQtyByKey.get(title.toLowerCase()) ??
       0;
     const acceptedQty = stat?.acceptedQty ?? 0;
-    const availableQuantity = Boolean(s.manualEntry)
-      ? num(s.availableQuantity)
-      : Number(Math.max(0, acceptedQty - wastedQty).toFixed(2));
+    const availableQuantity = Number(
+      Math.max(0, acceptedQty + (hasManualPositiveStock ? num(s.availableQuantity) : 0) - wastedQty).toFixed(2)
+    );
     const soldQuantity = num(s.soldQuantity);
     const sellingPrice = num(s.price || ckItem?.topLevelSellingPrice);
     const costPerUnit = Boolean(s.opsOnly || s.manualEntry)
@@ -1013,8 +1151,7 @@ export async function getTrackingSnapshot(
 
     const batchCodeSet = new Set<string>();
     stat?.acceptedBatchCodes.forEach((c) => batchCodeSet.add(c));
-    stat?.batchCodes.forEach((c) => batchCodeSet.add(c));
-    if (batchCodeSet.size === 0 && Boolean(s.manualEntry)) {
+    if (batchCodeSet.size === 0 && hasManualPositiveStock) {
       activeProdBatches.slice(0, 3).forEach((b) => batchCodeSet.add(b.batchCode));
       activeRawBatches.slice(0, 2).forEach((b) => batchCodeSet.add(b.batchCode));
     }
@@ -1067,47 +1204,58 @@ export async function getTrackingSnapshot(
   }
 
   for (const [k, stat] of scopedItemStats.entries()) {
+    if (stat.acceptedQty <= 0) continue;
     if (seenInvKeys.has(k)) continue;
     const ckItem = stat.ckItemId ? ckInvById.get(stat.ckItemId) : undefined;
     if (ckItem && seenInvKeys.has(str(ckItem.name).trim().toLowerCase())) continue;
-    const matchingLine = orders.flatMap((o) => o.items).find((l) => (l.ckMappedItemId || l.title.toLowerCase()) === k);
-    if (!matchingLine) continue;
-    if (seenInvKeys.has(matchingLine.title.toLowerCase())) continue;
-    seenInvKeys.add(matchingLine.title.toLowerCase());
 
-    const sellingPrice = matchingLine.price;
-    const costPerUnit = num(ckItem?.topLevelCostPrice) || Number((sellingPrice * 0.68).toFixed(2));
+    const pMeta = purchaseMetaByKey.get(k);
+    const matchingLine = orders
+      .filter((o) => ACCEPTED_STATUSES.has(o.orderStatus.toLowerCase()))
+      .flatMap((o) => o.items)
+      .find((l) => (l.ckMappedItemId || l.title.toLowerCase()) === k);
+
+    const resolvedName = pMeta?.name ?? matchingLine?.title;
+    if (!resolvedName) continue;
+    if (seenInvKeys.has(resolvedName.toLowerCase())) continue;
+    seenInvKeys.add(resolvedName.toLowerCase());
+
+    const wasted = wastageQtyByKey.get(k) ?? wastageQtyByKey.get(resolvedName.toLowerCase()) ?? 0;
+    const avail = Number(Math.max(0, stat.acceptedQty - wasted).toFixed(2));
+    const unitLabel = pMeta?.unit ?? matchingLine?.units ?? 'kg';
+    const sellingPrice = pMeta?.unitCost ?? matchingLine?.price ?? 0;
+    const costPerUnit = pMeta?.unitCost ?? (num(ckItem?.topLevelCostPrice) || sellingPrice);
     const baseUnitType = str(ckItem?.baseUnitType, 'kg');
-    const packMultiplierBase = inferPackMultiplierBase(matchingLine.title, matchingLine.units, baseUnitType);
+    const packMultiplierBase = inferPackMultiplierBase(resolvedName, unitLabel, baseUnitType);
     inventory.push({
       id: stat.ckItemId ?? `ord-${k.slice(0, 8)}`,
-      sku: str(ckItem?.itemCode, 'ORD-ITEM'),
-      name: matchingLine.title,
-      brand: matchingLine.brand || 'Madras Flavours',
-      vendor: 'Madras Flavours',
-      category: 'Ordered Items',
+      sku: pMeta?.sku ?? str(ckItem?.itemCode, `ORD-${k.slice(0, 6).toUpperCase()}`),
+      name: resolvedName,
+      brand: matchingLine?.brand || 'Madras Flavours',
+      vendor: pMeta?.vendor ?? 'Madras Flavours',
+      category: pMeta?.category ?? 'Accepted Orders',
       isActive: true,
       ckItemId: stat.ckItemId,
-      availableQuantity: ckItem ? formatDisplayQty(num(ckItem.stockBase), baseUnitType).qty : 0,
-      soldQuantity: stat.qty,
+      availableQuantity: avail,
+      soldQuantity: 0,
       acceptedOrderQty: stat.acceptedQty,
       pendingOrderQty: stat.pendingQty,
       ckStockBase: num(ckItem?.stockBase),
       baseUnitType,
-      unit: matchingLine.units,
+      unit: unitLabel,
       packMultiplierBase,
       hierarchy: [],
       costPerUnit,
       sellingPrice,
-      totalValue: 0,
+      totalValue: Number((avail * costPerUnit).toFixed(2)),
       orderedByHounslowQty: stat.qty,
       orderedByHounslowValue: Number(stat.value.toFixed(2)),
-      expiryDate: '—',
-      batchCodes: Array.from(stat.batchCodes),
+      expiryDate: pMeta?.expiryDate ?? '—',
+      batchCodes: Array.from(stat.acceptedBatchCodes),
       acceptedBatchCodes: Array.from(stat.acceptedBatchCodes),
       productionBatchCount: 0,
       rawBatchCount: 0,
-      status: Array.from(stat.batchCodes).some((c) => c.startsWith('DEFICIT-')) ? 'deficit' : 'healthy',
+      status: Array.from(stat.acceptedBatchCodes).some((c) => c.startsWith('DEFICIT-')) ? 'deficit' : 'healthy',
     });
   }
 

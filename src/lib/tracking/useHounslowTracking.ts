@@ -7,6 +7,13 @@ import { HounslowTrackingSnapshot } from './types';
 const clientCache = new Map<string, HounslowTrackingSnapshot>();
 const inflightMap = new Map<string, Promise<HounslowTrackingSnapshot>>();
 
+export function clearTrackingClientCache() {
+  clientCache.clear();
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('madrasops-tracking-invalidated'));
+  }
+}
+
 async function fetchSnapshot(restaurantId: string, force = false): Promise<HounslowTrackingSnapshot> {
   const key = restaurantId || 'all';
   if (!force && clientCache.has(key)) {
@@ -74,6 +81,13 @@ export function useHounslowTracking() {
     } else {
       void load(false);
     }
+    const onInvalidated = () => {
+      void load(true);
+    };
+    window.addEventListener('madrasops-tracking-invalidated', onInvalidated);
+    return () => {
+      window.removeEventListener('madrasops-tracking-invalidated', onInvalidated);
+    };
   }, [ready, scopeKey, load]);
 
   const refresh = useCallback(() => load(true), [load]);

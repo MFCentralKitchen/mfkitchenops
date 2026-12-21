@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { clearTrackingClientCache } from '@/lib/tracking/useHounslowTracking';
 
 export type PurchaseSource = string;
 
@@ -325,6 +326,7 @@ export function usePurchaseStore() {
       })
         .then(async (res) => {
           if (!res.ok) throw new Error('Failed to post GRN to Central Kitchen');
+          clearTrackingClientCache();
           await refresh();
         })
         .catch((err) => {
@@ -395,6 +397,7 @@ export function usePurchaseStore() {
       })
         .then(async (res) => {
           if (!res.ok) throw new Error('Failed to save Quick Purchase');
+          clearTrackingClientCache();
           await refresh();
         })
         .catch((err) => {

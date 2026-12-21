@@ -7,7 +7,7 @@ import { toast } from 'sonner';
 import AppLayout from '@/components/AppLayout';
 import StatusBadge from '@/components/ui/StatusBadge';
 import { matchesScope, useAuth } from '@/contexts/AuthContext';
-import { useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
+import { clearTrackingClientCache, useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
 import { HounslowOrder } from '@/lib/tracking/types';
 import { PurchaseOrder, formatDate, usePurchaseStore } from '../components/purchaseStore';
 import ReceiveOrderPanel from '../components/ReceiveOrderPanel';
@@ -164,6 +164,7 @@ export default function PendingOrdersPage() {
         description: `${order.items.length} items & Julian batch codes moved into Restaurant Inventory.`,
       });
       setViewingAppOrder(null);
+      clearTrackingClientCache();
       await refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Unable to accept order');
