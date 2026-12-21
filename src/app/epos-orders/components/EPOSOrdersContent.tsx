@@ -1,62 +1,106 @@
 'use client';
 
-import React, { useState } from 'react';
-import { Search, RefreshCw, Zap, AlertTriangle, ShieldCheck } from 'lucide-react';
-import { eposOrders as allEposOrders, EPOSOrder } from './eposData';
+import React, { useMemo, useState } from 'react';
+import Link from 'next/link';
+import { Search, RefreshCw, Zap, AlertTriangle, CheckCircle } from 'lucide-react';
+import { toast } from 'sonner';
 import StatusBadge from '@/components/ui/StatusBadge';
 import EPOSOrderDetailPanel from './EPOSOrderDetailPanel';
 import EPOSLiveStream from './EPOSLiveStream';
-import { toast } from 'sonner';
-import { useScopedRestaurant, matchesScope, NEW_RESTAURANT_NAMES, RestaurantName } from '@/contexts/AuthContext';
+import { useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
+import { HounslowOrder } from '@/lib/tracking/types';
 
-const statusMap: Record<string, any> = {
-  completed: 'completed',
-  processing: 'processing',
-  failed: 'failed',
-  cancelled: 'cancelled',
-};
+function mapStatusVariant(status: string): 'completed' | 'processing' | 'pending' | 'delivered' | 'cancelled' {
+  const s = status.toLowerCase();
+  if (s === 'delivered' || s === 'received' || s === 'completed') return 'delivered';
+  if (s === 'accepted' || s === 'processing' || s === 'shipped') return 'processing';
+  if (s === 'cancelled') return 'cancelled';
+  return 'pending';
+}
 
-const statusOptions = ['All', 'completed', 'processing', 'failed', 'cancelled'];
-const restaurantOptions = ['All', 'Hounslow', 'Reading', 'Dartford', 'Leicester', ...NEW_RESTAURANT_NAMES];
+const statusOptions = ['All', 'pending', 'accepted', 'shipped', 'delivered', 'received', 'cancelled'];
 
 export default function EPOSOrdersContent() {
-  const scope = useScopedRestaurant();
-  const eposOrders = allEposOrders.filter((o) => matchesScope(scope, o.restaurant));
+  const { data, loading, error, refresh } = useHounslowTracking();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
-  const [restaurantFilter, setRestaurantFilter] = useState('All');
-  const [selectedOrder, setSelectedOrder] = useState<EPOSOrder | null>(null);
+  const [batchFilter, setBatchFilter] = useState<'all' | 'with_batches' | 'deficit'>('all');
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [showStream, setShowStream] = useState(true);
+  const [acceptingId, setAcceptingId] = useState<string | null>(null);
 
-  const filtered = eposOrders.filter((o) => {
-    const matchSearch =
-      !search ||
-      o.orderId.toLowerCase().includes(search.toLowerCase()) ||
-      o.restaurant.toLowerCase().includes(search.toLowerCase()) ||
-      o.lines.some((l) => l.menuItem.toLowerCase().includes(search.toLowerCase()));
-    const matchStatus = statusFilter === 'All' || o.status === statusFilter;
-    const matchRest = restaurantFilter === 'All' || matchesScope(restaurantFilter as RestaurantName, o.restaurant);
-    return matchSearch && matchStatus && matchRest;
-  });
+  const orders = data?.orders ?? [];
+  const selectedOrder: HounslowOrder | null = useMemo(
+    () => orders.find((o) => o.id === selectedOrderId) ?? null,
+    [orders, selectedOrderId]
+  );
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return orders.filter((o) => {
+      const matchSearch =
+        !q ||
+        o.id.toLowerCase().includes(q) ||
+        o.restaurantName.toLowerCase().includes(q) ||
+        o.batchCodes.some((c) => c.toLowerCase().includes(q)) ||
+        o.items.some((l) => l.title.toLowerCase().includes(q));
+      const matchStatus = statusFilter === 'All' || o.orderStatus.toLowerCase() === statusFilter;
+      const matchBatch =
+        batchFilter === 'all' ||
+        (batchFilter === 'with_batches' && o.batchCodes.length > 0) ||
+        (batchFilter === 'deficit' && o.hasDeficit);
+      return matchSearch && matchStatus && matchBatch;
+    });
+  }, [orders, search, statusFilter, batchFilter]);
+
+  const handleAcceptOrder = async (ord: HounslowOrder) => {
+    setAcceptingId(ord.id);
+    try {
+      const res = await fetch(`/api/invoices/${encodeURIComponent(ord.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderStatus: 'accepted' }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || 'Failed to accept order');
+      }
+      toast.success(`Order ${ord.id} accepted`, {
+        description: `${ord.items.length} items & batch codes synced into Restaurant Inventory.`,
+      });
+      await refresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Unable to accept order');
+    } finally {
+      setAcceptingId(null);
+    }
+  };
+
+  const totalSales = orders.reduce((s, o) => s + o.totalPrice, 0);
+  const pendingCount = orders.filter((o) => o.orderStatus.toLowerCase() === 'pending').length;
+  const acceptedCount = orders.filter((o) =>
+    ['accepted', 'shipped', 'delivered', 'received'].includes(o.orderStatus.toLowerCase())
+  ).length;
+  const deficitCount = orders.filter((o) => o.hasDeficit).length;
 
   const summaryStats = [
-    { id: 'epos-sum-1', label: "Today\'s Orders", value: eposOrders.length.toString(), color: 'var(--foreground)' },
-    { id: 'epos-sum-2', label: 'Total Sales', value: `£${eposOrders.reduce((s, o) => s + o.totalSelling, 0).toFixed(2)}`, color: '#166534' },
-    { id: 'epos-sum-3', label: 'Avg Food Cost %', value: `${(eposOrders.filter(o => o.foodCostPct > 0).reduce((s, o) => s + o.foodCostPct, 0) / eposOrders.filter(o => o.foodCostPct > 0).length).toFixed(1)}%`, color: 'var(--foreground)' },
-    { id: 'epos-sum-4', label: 'Unmapped Items', value: eposOrders.filter(o => o.lines.some(l => l.recipeStatus === 'unmapped')).length.toString(), color: '#991B1B' },
-    { id: 'epos-sum-5', label: 'Duplicate Events Blocked', value: eposOrders.filter(o => o.isDuplicate).length.toString(), color: '#5B21B6' },
+    { id: 'ord-sum-1', label: 'Total Orders', value: String(orders.length), color: 'var(--foreground)' },
+    { id: 'ord-sum-2', label: 'Pending Acceptance', value: String(pendingCount), color: '#92400E' },
+    { id: 'ord-sum-3', label: 'Accepted -> Inventory', value: String(acceptedCount), color: '#166534' },
+    { id: 'ord-sum-4', label: 'Total Order Value', value: `£${totalSales.toFixed(2)}`, color: '#166534' },
+    { id: 'ord-sum-5', label: 'Orders with Deficit', value: String(deficitCount), color: deficitCount > 0 ? '#991B1B' : 'var(--foreground)' },
   ];
 
   return (
     <>
       <div className="flex items-start justify-between mb-6 flex-wrap gap-4">
         <div>
-          <h1 className="page-title">EPOS Orders</h1>
+          <h1 className="page-title">Orders &amp; Batch Tracking · {data?.restaurant.name ?? 'All Restaurants'}</h1>
           <div className="flex items-center gap-2 mt-1">
             <span className="live-pulse" />
             <p style={{ fontSize: 13.5, color: 'var(--muted-foreground)' }}>
-              Live · {eposOrders.length} orders today · FEFO batch allocation active
+              Accept pending orders to post items &amp; batch codes into Inventory · Edit items, units &amp; prices live
             </p>
           </div>
         </div>
@@ -67,42 +111,57 @@ export default function EPOSOrdersContent() {
             onClick={() => setShowStream(!showStream)}
           >
             <Zap size={14} />
-            {showStream ? 'Hide' : 'Show'} Live Stream
+            {showStream ? 'Hide' : 'Show'} Feed
           </button>
-          <button className="btn-primary" style={{ padding: '8px 12px' }} onClick={() => toast.success('EPOS events refreshed')}>
-            <RefreshCw size={14} />
-            Refresh
+          <button className="btn-primary" style={{ padding: '8px 12px' }} onClick={() => void refresh()}>
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+            Sync Orders
           </button>
         </div>
       </div>
 
       {/* Summary */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 xl:grid-cols-5 2xl:grid-cols-5 gap-4 mb-6">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 mb-6">
         {summaryStats.map((s) => (
-          <div key={s.id} className={s.id === 'epos-sum-4' && s.value !== '0' ? 'metric-card-alert' : 'metric-card'}>
+          <div key={s.id} className={s.id === 'ord-sum-5' && deficitCount > 0 ? 'metric-card-alert' : 'metric-card'}>
             <p className="label-text" style={{ fontSize: 11 }}>{s.label}</p>
             <p className="metric-value mt-1" style={{ fontSize: 20, color: s.color }}>{s.value}</p>
           </div>
         ))}
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 2xl:grid-cols-3 gap-6">
+      {error && (
+        <div className="card mb-5" style={{ borderColor: '#FECACA', background: '#FEF2F2', color: '#991B1B', fontSize: 13 }}>
+          {error}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
         {/* Main Table */}
-        <div className="xl:col-span-2 space-y-4">
-          {/* Filters */}
+        <div className={showStream ? 'xl:col-span-2 space-y-4' : 'xl:col-span-3 space-y-4'}>
           <div className="card-elevated" style={{ padding: '14px 16px' }}>
             <div className="flex items-center gap-3 flex-wrap">
-              <div className="relative" style={{ minWidth: 220 }}>
+              <div className="relative flex-1" style={{ minWidth: 220 }}>
                 <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--muted-foreground)' }} />
                 <input
                   type="text"
-                  placeholder="Search order ID, menu item…"
+                  placeholder="Search order ID, restaurant, item, or batch code…"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   className="input-field pl-9"
-                  style={{ padding: '7px 12px 7px 34px', fontSize: 13 }}
+                  style={{ padding: '7px 12px 7px 36px', fontSize: 13 }}
                 />
               </div>
+              <select
+                className="input-field"
+                style={{ width: 150, padding: '7px 10px', fontSize: 12.5 }}
+                value={batchFilter}
+                onChange={(e) => setBatchFilter(e.target.value as typeof batchFilter)}
+              >
+                <option value="all">All Batches</option>
+                <option value="with_batches">Has Batch Codes</option>
+                <option value="deficit">Has Deficit</option>
+              </select>
               <div className="flex gap-1.5 flex-wrap">
                 {statusOptions.map((s) => (
                   <button
@@ -122,131 +181,113 @@ export default function EPOSOrdersContent() {
                   </button>
                 ))}
               </div>
-              <select
-                value={scope ?? restaurantFilter}
-                onChange={(e) => setRestaurantFilter(e.target.value)}
-                disabled={!!scope}
-                className="rounded-lg border px-3 py-1.5"
-                style={{ borderColor: 'var(--border)', background: 'var(--card)', color: 'var(--foreground)', fontSize: 12.5, outline: 'none' }}
-              >
-                {restaurantOptions.map((r) => (
-                  <option key={`epos-rest-${r}`} value={r}>{r === 'All' ? 'All Restaurants' : r}</option>
-                ))}
-              </select>
             </div>
           </div>
 
-          {/* Table */}
           <div className="card-elevated overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full" style={{ borderCollapse: 'separate', borderSpacing: 0, minWidth: 750 }}>
+              <table className="data-table">
                 <thead>
-                  <tr style={{ background: 'var(--muted)' }}>
-                    {['Order ID', 'Restaurant', 'Items', 'Selling Price', 'Recipe Cost', 'Food Cost %', 'Status', 'Time', ''].map((h, i) => (
-                      <th
-                        key={`eposth-${i}`}
-                        className="text-left label-text"
-                        style={{ padding: '10px 14px', fontSize: 11, whiteSpace: 'nowrap', borderBottom: '1px solid var(--border)' }}
-                      >
-                        {h}
-                      </th>
-                    ))}
+                  <tr>
+                    <th>Order ID</th>
+                    <th>Restaurant / Date</th>
+                    <th>Items</th>
+                    <th>Total</th>
+                    <th>Batch Codes</th>
+                    <th>Status / Action</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filtered.length === 0 ? (
+                  {loading && orders.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="text-center py-12" style={{ color: 'var(--muted-foreground)', fontSize: 13.5 }}>
-                        No EPOS orders match your filters.
+                      <td colSpan={6} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
+                        Loading orders…
+                      </td>
+                    </tr>
+                  ) : filtered.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
+                        No orders matched your filters.
                       </td>
                     </tr>
                   ) : (
-                    filtered.map((order, idx) => {
-                      const hasUnmapped = order.lines.some((l) => l.recipeStatus === 'unmapped');
+                    filtered.map((ord) => {
+                      const isPending = ord.orderStatus.toLowerCase() === 'pending';
                       return (
                         <tr
-                          key={order.id}
-                          className="table-row-hover cursor-pointer"
-                          style={{ borderBottom: idx < filtered.length - 1 ? '1px solid var(--border)' : 'none' }}
-                          onClick={() => { setSelectedOrder(order); setDetailOpen(true); }}
+                          key={ord.id}
+                          className="cursor-pointer"
+                          onClick={() => {
+                            setSelectedOrderId(ord.id);
+                            setDetailOpen(true);
+                          }}
                         >
-                          <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-mono font-semibold" style={{ fontSize: 12.5, color: 'var(--primary)' }}>
-                                {order.orderId}
-                              </span>
-                              {order.isDuplicate && (
-                                <span title="Duplicate event blocked">
-                                  <ShieldCheck size={13} style={{ color: '#5B21B6' }} />
+                          <td>
+                            <div className="font-mono font-semibold" style={{ fontSize: 12 }}>
+                              {ord.id}
+                            </div>
+                            <div style={{ fontSize: 11, color: ord.isBillPaid ? '#166534' : '#92400E' }}>
+                              {ord.isBillPaid ? 'Paid' : 'Payment Pending'}
+                            </div>
+                          </td>
+                          <td>
+                            <div style={{ fontSize: 12.5, fontWeight: 500 }}>{ord.restaurantName}</div>
+                            <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>{ord.createdAt.slice(0, 10)}</div>
+                          </td>
+                          <td style={{ fontSize: 12.5 }}>{ord.items.length} items</td>
+                          <td style={{ fontSize: 13, fontWeight: 700 }}>£{ord.totalPrice.toFixed(2)}</td>
+                          <td onClick={(e) => e.stopPropagation()}>
+                            <div className="flex flex-wrap gap-1 max-w-[200px]">
+                              {ord.batchCodes.length === 0 ? (
+                                <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>—</span>
+                              ) : (
+                                ord.batchCodes.slice(0, 3).map((code) => (
+                                  <Link
+                                    key={code}
+                                    href={`/batch-genealogy?batch=${encodeURIComponent(code)}`}
+                                    className="rounded px-1.5 py-0.5 text-[11px] font-mono font-semibold"
+                                    style={{
+                                      background: code.startsWith('DEFICIT-') ? '#FEE2E2' : '#DCFCE7',
+                                      color: code.startsWith('DEFICIT-') ? '#991B1B' : '#166534',
+                                      textDecoration: 'none',
+                                    }}
+                                  >
+                                    {code}
+                                  </Link>
+                                ))
+                              )}
+                              {ord.batchCodes.length > 3 && (
+                                <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>
+                                  +{ord.batchCodes.length - 3}
                                 </span>
                               )}
                             </div>
                           </td>
-                          <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
-                            <div className="flex items-center gap-2">
-                              <span
-                                className="rounded font-bold text-white"
-                                style={{ fontSize: 10, padding: '2px 5px', background: 'var(--primary)' }}
-                              >
-                                {order.restaurantCode}
-                              </span>
+                          <td onClick={(e) => e.stopPropagation()}>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <StatusBadge
+                                variant={mapStatusVariant(ord.orderStatus)}
+                                label={ord.orderStatus}
+                                dot
+                              />
+                              {isPending && (
+                                <button
+                                  type="button"
+                                  disabled={acceptingId === ord.id}
+                                  onClick={() => void handleAcceptOrder(ord)}
+                                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold border-0 cursor-pointer"
+                                  style={{ background: '#DCFCE7', color: '#166534' }}
+                                >
+                                  <CheckCircle size={11} />
+                                  {acceptingId === ord.id ? 'Accepting…' : 'Accept'}
+                                </button>
+                              )}
+                              {ord.hasDeficit && (
+                                <span title="Contains stock deficit batch allocation">
+                                  <AlertTriangle size={13} style={{ color: '#991B1B' }} />
+                                </span>
+                              )}
                             </div>
-                          </td>
-                          <td style={{ padding: '12px 14px' }}>
-                            <div>
-                              {order.lines.map((l) => (
-                                <div key={l.id} className="flex items-center gap-1.5">
-                                  <span style={{ fontSize: 12.5, color: 'var(--foreground)' }}>
-                                    {l.menuItem} ×{l.quantity}
-                                  </span>
-                                  {l.recipeStatus === 'unmapped' && (
-                                    <span title="No recipe mapped — stock not deducted">
-                                      <AlertTriangle size={12} style={{ color: '#991B1B' }} />
-                                    </span>
-                                  )}
-                                </div>
-                              ))}
-                            </div>
-                          </td>
-                          <td className="tabular-nums" style={{ padding: '12px 14px', fontSize: 13, fontWeight: 600, color: 'var(--foreground)', whiteSpace: 'nowrap' }}>
-                            £{order.totalSelling.toFixed(2)}
-                          </td>
-                          <td className="tabular-nums" style={{ padding: '12px 14px', fontSize: 13, color: 'var(--muted-foreground)', whiteSpace: 'nowrap' }}>
-                            {order.totalRecipeCost > 0 ? `£${order.totalRecipeCost.toFixed(3)}` : '—'}
-                          </td>
-                          <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
-                            {order.foodCostPct > 0 ? (
-                              <span
-                                className="font-bold tabular-nums"
-                                style={{
-                                  fontSize: 13,
-                                  color: order.foodCostPct > 30 ? '#991B1B' : order.foodCostPct > 15 ? '#92400E' : '#166534',
-                                }}
-                              >
-                                {order.foodCostPct.toFixed(1)}%
-                              </span>
-                            ) : (
-                              <span style={{ fontSize: 13, color: 'var(--muted-foreground)' }}>—</span>
-                            )}
-                          </td>
-                          <td style={{ padding: '12px 14px', whiteSpace: 'nowrap' }}>
-                            <StatusBadge
-                              variant={statusMap[order.status]}
-                              label={order.status.charAt(0).toUpperCase() + order.status.slice(1)}
-                              dot
-                            />
-                          </td>
-                          <td style={{ padding: '12px 14px', fontSize: 12.5, color: 'var(--muted-foreground)', whiteSpace: 'nowrap' }}>
-                            {order.orderTime}
-                          </td>
-                          <td style={{ padding: '12px 14px' }}>
-                            <button
-                              className="btn-ghost"
-                              style={{ padding: '4px 10px', fontSize: 12 }}
-                              onClick={(e) => { e.stopPropagation(); setSelectedOrder(order); setDetailOpen(true); }}
-                            >
-                              Details
-                            </button>
                           </td>
                         </tr>
                       );
@@ -255,32 +296,23 @@ export default function EPOSOrdersContent() {
                 </tbody>
               </table>
             </div>
-            <div
-              className="flex items-center justify-between px-4 py-3 border-t"
-              style={{ borderColor: 'var(--border)' }}
-            >
-              <span style={{ fontSize: 12.5, color: 'var(--muted-foreground)' }}>
-                {filtered.length} of {eposOrders.length} orders
-              </span>
-              <span style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>
-                Total sales shown: <strong style={{ color: 'var(--foreground)' }}>
-                  £{filtered.reduce((s, o) => s + o.totalSelling, 0).toFixed(2)}
-                </strong>
-              </span>
-            </div>
           </div>
         </div>
 
-        {/* Live Stream */}
-        {showStream && <EPOSLiveStream />}
+        {/* Live Feed */}
+        {showStream && (
+          <div className="xl:col-span-1">
+            <EPOSLiveStream events={data?.activityFeed ?? []} />
+          </div>
+        )}
       </div>
 
-      {/* Detail Panel */}
       {selectedOrder && (
         <EPOSOrderDetailPanel
           order={selectedOrder}
           open={detailOpen}
           onClose={() => setDetailOpen(false)}
+          onUpdated={refresh}
         />
       )}
     </>

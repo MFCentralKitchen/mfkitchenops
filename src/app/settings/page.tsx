@@ -217,7 +217,7 @@ export default function SettingsPage() {
                   { category: 'Financial', items: ['Food cost % exceeds threshold', 'Wastage cost exceeds daily limit', 'Recipe cost variance alert'] },
                 ].map(({ category, items }) => (
                   <div key={category}>
-                    <h4 style={{ fontSize: 13, fontWeight: 600, marginBottom: 8, color: 'var(--muted-foreground)', textTransform: 'uppercase', letterSpacing: '0.05em', fontSize: 11 }}>{category}</h4>
+                    <h4 style={{ fontWeight: 600, marginBottom: 8, color: 'var(--muted-foreground)', textTransform: 'uppercase', letterSpacing: '0.05em', fontSize: 11 }}>{category}</h4>
                     <div className="space-y-2">
                       {items.map((item) => (
                         <label key={item} className="flex items-center justify-between py-2 border-b cursor-pointer" style={{ borderColor: 'var(--border)' }}>

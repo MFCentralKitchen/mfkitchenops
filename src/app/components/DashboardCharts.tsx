@@ -2,28 +2,30 @@
 
 import React, { useState } from 'react';
 import dynamic from 'next/dynamic';
+import { useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
 
 const FoodCostTrendChart = dynamic(() => import('./FoodCostTrendChart'), { ssr: false });
 const EPOSConsumptionChart = dynamic(() => import('./EPOSConsumptionChart'), { ssr: false });
 
 export default function DashboardCharts() {
-  const [activeChart, setActiveChart] = useState<'foodcost' | 'epos'>('foodcost');
+  const { data } = useHounslowTracking();
+  const [activeChart, setActiveChart] = useState<'sales' | 'items'>('sales');
 
   return (
     <div className="card-elevated" style={{ padding: 20 }}>
       <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
-        <h2 className="section-header">Performance Trends</h2>
+        <h2 className="section-header">{data?.restaurant.name ?? 'Operations'} · Order &amp; Item Trends</h2>
         <div
           className="flex rounded-lg overflow-hidden"
           style={{ border: '1px solid var(--border)' }}
         >
           {[
-            { id: 'foodcost', label: 'Food Cost %' },
-            { id: 'epos', label: 'EPOS by Location' },
+            { id: 'sales', label: 'Daily Order Sales' },
+            { id: 'items', label: 'Top Ordered Items' },
           ].map((tab) => (
             <button
               key={`chart-tab-${tab.id}`}
-              onClick={() => setActiveChart(tab.id as 'foodcost' | 'epos')}
+              onClick={() => setActiveChart(tab.id as 'sales' | 'items')}
               className="px-4 py-2 text-sm font-medium transition-colors"
               style={{
                 fontSize: 12.5,
@@ -38,7 +40,7 @@ export default function DashboardCharts() {
           ))}
         </div>
       </div>
-      {activeChart === 'foodcost' ? <FoodCostTrendChart /> : <EPOSConsumptionChart />}
+      {activeChart === 'sales' ? <FoodCostTrendChart /> : <EPOSConsumptionChart />}
     </div>
   );
 }

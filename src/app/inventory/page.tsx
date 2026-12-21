@@ -1,109 +1,266 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import Link from 'next/link';
 import AppLayout from '@/components/AppLayout';
-import { Search, Plus, AlertTriangle, TrendingDown, RefreshCw, Download, Eye } from 'lucide-react';
-import { useScopedRestaurant, NEW_RESTAURANTS, NEW_RESTAURANT_NAMES } from '@/contexts/AuthContext';
+import {
+  Search,
+  AlertTriangle,
+  RefreshCw,
+  ExternalLink,
+  X,
+  Plus,
+  Edit3,
+  Trash2,
+  Calculator,
+  CheckCircle,
+  Save,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
+import { HounslowInventoryRow } from '@/lib/tracking/types';
+import {
+  calculateUnitPricing,
+  getAvailableUnitsForItem,
+  toBaseUnits,
+} from '@/lib/units/unitConversion';
 
-
-
-interface InventoryItem {
-  id: string;
-  sku: string;
-  name: string;
-  category: string;
-  restaurant: string;
-  available: number;
-  reserved: number;
-  quarantined: number;
-  unit: string;
-  costPerUnit: number;
-  totalValue: number;
-  minStock: number;
-  maxStock: number;
-  expiryDate: string;
-  batchId: string;
-  status: 'healthy' | 'low' | 'critical' | 'expired';
-}
-
-const baseInventoryData: InventoryItem[] = [
-  { id: 'inv-1', sku: 'MF-DB-001', name: 'Dosa Batter', category: 'Batters', restaurant: 'Hounslow', available: 4.2, reserved: 0.5, quarantined: 0, unit: 'kg', costPerUnit: 1.00, totalValue: 4.70, minStock: 2, maxStock: 20, expiryDate: '2026-10-14', batchId: 'BT-2026-283-001', status: 'healthy' },
-  { id: 'inv-2', sku: 'MF-IB-001', name: 'Idly Batter', category: 'Batters', restaurant: 'Hounslow', available: 8.5, reserved: 1.0, quarantined: 0, unit: 'kg', costPerUnit: 0.95, totalValue: 9.03, minStock: 3, maxStock: 15, expiryDate: '2026-10-15', batchId: 'BT-2026-283-002', status: 'healthy' },
-  { id: 'inv-3', sku: 'MF-VB-001', name: 'Vada Batter', category: 'Batters', restaurant: 'Hounslow', available: 1.2, reserved: 0, quarantined: 0, unit: 'kg', costPerUnit: 1.10, totalValue: 1.32, minStock: 2, maxStock: 10, expiryDate: '2026-10-13', batchId: 'BT-2026-283-003', status: 'low' },
-  { id: 'inv-4', sku: 'MF-PM-001', name: 'Potato Masala', category: 'Masalas', restaurant: 'Hounslow', available: 2.8, reserved: 0.3, quarantined: 0, unit: 'kg', costPerUnit: 1.20, totalValue: 3.72, minStock: 1, maxStock: 8, expiryDate: '2026-10-12', batchId: 'BT-2026-283-004', status: 'healthy' },
-  { id: 'inv-5', sku: 'MF-RC-001', name: 'Red Chutney', category: 'Chutneys', restaurant: 'Hounslow', available: 0.3, reserved: 0, quarantined: 0, unit: 'kg', costPerUnit: 10.00, totalValue: 3.00, minStock: 0.5, maxStock: 3, expiryDate: '2026-10-12', batchId: 'BT-2026-283-005', status: 'critical' },
-  { id: 'inv-6', sku: 'MF-WC-001', name: 'White Chutney', category: 'Chutneys', restaurant: 'Hounslow', available: 0.4, reserved: 0, quarantined: 0, unit: 'kg', costPerUnit: 10.00, totalValue: 4.00, minStock: 0.5, maxStock: 3, expiryDate: '2026-10-13', batchId: 'BT-2026-283-006', status: 'low' },
-  { id: 'inv-7', sku: 'MF-SB-001', name: 'Sambar', category: 'Gravies', restaurant: 'Hounslow', available: 0.8, reserved: 0.1, quarantined: 0, unit: 'L', costPerUnit: 5.00, totalValue: 4.50, minStock: 1, maxStock: 10, expiryDate: '2026-10-14', batchId: 'BT-2026-283-007', status: 'low' },
-  { id: 'inv-8', sku: 'MF-PN-001', name: 'Paneer', category: 'Dairy', restaurant: 'Reading', available: 1.5, reserved: 0, quarantined: 0, unit: 'kg', costPerUnit: 8.50, totalValue: 12.75, minStock: 1, maxStock: 5, expiryDate: '2026-10-16', batchId: 'BT-2026-283-008', status: 'healthy' },
-  { id: 'inv-9', sku: 'MF-MV-001', name: 'Mixed Vegetables', category: 'Vegetables', restaurant: 'Reading', available: 4.0, reserved: 0.5, quarantined: 0, unit: 'kg', costPerUnit: 2.50, totalValue: 11.25, minStock: 2, maxStock: 10, expiryDate: '2026-10-15', batchId: 'BT-2026-283-009', status: 'healthy' },
-  { id: 'inv-10', sku: 'MF-CR-001', name: 'Cooked Rice', category: 'Grains', restaurant: 'Dartford', available: 3.5, reserved: 0, quarantined: 0, unit: 'kg', costPerUnit: 1.80, totalValue: 6.30, minStock: 2, maxStock: 12, expiryDate: '2026-10-11', batchId: 'BT-2026-282-010', status: 'expired' },
-  { id: 'inv-11', sku: 'MF-CB-001', name: 'Curry Base', category: 'Gravies', restaurant: 'Leicester', available: 4.5, reserved: 0.5, quarantined: 0, unit: 'kg', costPerUnit: 3.20, totalValue: 16.00, minStock: 2, maxStock: 10, expiryDate: '2026-10-18', batchId: 'BT-2026-283-011', status: 'healthy' },
-  { id: 'inv-12', sku: 'MF-GH-001', name: 'Ghee', category: 'Dairy', restaurant: 'Leicester', available: 0.8, reserved: 0, quarantined: 0.2, unit: 'kg', costPerUnit: 12.00, totalValue: 12.00, minStock: 0.5, maxStock: 3, expiryDate: '2026-11-01', batchId: 'BT-2026-280-012', status: 'healthy' },
-];
-
-const newInventoryData: InventoryItem[] = NEW_RESTAURANTS.flatMap((r, i) => {
-  const code = r.code;
-  const mk = (n: number, sku: string, name: string, category: string, unit: string, costPerUnit: number, base: number, minStock: number, maxStock: number, expiryDate: string, status: InventoryItem['status']): InventoryItem => {
-    const available = Number((base * r.scale).toFixed(1));
-    return { id: `inv-${code.toLowerCase()}-${n}`, sku, name, category, restaurant: r.name, available, reserved: Number((available * 0.1).toFixed(1)), quarantined: 0, unit, costPerUnit, totalValue: Number((available * costPerUnit).toFixed(2)), minStock, maxStock, expiryDate, batchId: `BT-2026-283-${code}${n}`, status };
-  };
-  return [
-    mk(1, 'MF-DB-001', 'Dosa Batter', 'Batters', 'kg', 1.0, 6.0, 2, 20, '2026-10-14', 'healthy'),
-    mk(2, 'MF-IB-001', 'Idly Batter', 'Batters', 'kg', 0.95, 7.5, 3, 15, '2026-10-15', 'healthy'),
-    mk(3, 'MF-SB-001', 'Sambar', 'Gravies', 'L', 5.0, i % 2 === 0 ? 1.2 : 4.5, 1, 10, '2026-10-14', i % 2 === 0 ? 'low' : 'healthy'),
-    mk(4, 'MF-RC-001', 'Red Chutney', 'Chutneys', 'kg', 10.0, i % 3 === 0 ? 0.5 : 1.6, 0.5, 3, '2026-10-12', i % 3 === 0 ? 'critical' : 'healthy'),
-  ];
-});
-
-const allInventoryData: InventoryItem[] = [...baseInventoryData, ...newInventoryData];
-
-const categories = ['All', 'Batters', 'Masalas', 'Chutneys', 'Gravies', 'Dairy', 'Vegetables', 'Grains'];
-const restaurants = ['All', 'Hounslow', 'Reading', 'Dartford', 'Leicester', ...NEW_RESTAURANT_NAMES];
-const statusOptions = ['All', 'healthy', 'low', 'critical', 'expired'];
-
-const statusColors: Record<string, string> = {
-  healthy: '#166534',
-  low: '#92400E',
-  critical: '#991B1B',
-  expired: '#6B7280',
+const statusColors: Record<string, { bg: string; text: string; label: string }> = {
+  healthy: { bg: '#DCFCE7', text: '#166534', label: 'Healthy' },
+  low: { bg: '#FEF3C7', text: '#92400E', label: 'Low Stock' },
+  deficit: { bg: '#FEE2E2', text: '#991B1B', label: 'Deficit' },
+  expiring: { bg: '#FEF9C3', text: '#854D0E', label: 'Expiring' },
 };
 
+const UNIT_OPTIONS = ['kg', 'g', 'L', 'ml', 'Box', 'Packets', 'Pack', 'Bucket', 'Tray', 'Each', 'pcs'];
+
 export default function InventoryPage() {
-  const scope = useScopedRestaurant();
-  const inventoryData = scope ? allInventoryData.filter((i) => i.restaurant === scope) : allInventoryData;
+  const { data, loading, error, refresh } = useHounslowTracking();
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
-  const [restaurantFilter, setRestaurantFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
-  const [selectedItem, setSelectedItem] = useState<InventoryItem | null>(null);
+  const [displayUnitMode, setDisplayUnitMode] = useState<'default' | 'kg' | 'g'>('default');
+  const [acceptingOrderId, setAcceptingOrderId] = useState<string | null>(null);
 
-  const filtered = inventoryData.filter((item) => {
-    const matchSearch = !search || item.name.toLowerCase().includes(search.toLowerCase()) || item.sku.toLowerCase().includes(search.toLowerCase());
-    const matchCat = categoryFilter === 'All' || item.category === categoryFilter;
-    const matchRest = (scope ?? restaurantFilter) === 'All' || item.restaurant === (scope ?? restaurantFilter);
-    const matchStatus = statusFilter === 'All' || item.status === statusFilter;
-    return matchSearch && matchCat && matchRest && matchStatus;
+  // Unit & Quantity Price Calculator Modal
+  const [calcItem, setCalcItem] = useState<HounslowInventoryRow | null>(null);
+  const [calcUnit, setCalcUnit] = useState('kg');
+  const [calcQty, setCalcQty] = useState(1);
+  const [calcBoxSizeKg, setCalcBoxSizeKg] = useState(2);
+
+  // Edit Item Modal (MF-kitchen-web parity)
+  const [editItem, setEditItem] = useState<HounslowInventoryRow | null>(null);
+  const [editForm, setEditForm] = useState({
+    title: '',
+    brand: '',
+    vendor: '',
+    categoryId: '',
+    units: 'kg',
+    availableQuantity: 0,
+    price: 0,
+    soldQuantity: 0,
+    isActive: true,
   });
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  // Add Product Modal (MF-kitchen-web parity)
+  const [addOpen, setAddOpen] = useState(false);
+  const [addForm, setAddForm] = useState({
+    title: '',
+    brand: 'Madras Flavours',
+    vendor: 'Madras Flavours',
+    categoryId: '',
+    units: 'kg',
+    availableQuantity: 0,
+    price: 0,
+    isActive: true,
+  });
+  const [savingAdd, setSavingAdd] = useState(false);
+
+  const inventoryData = data?.inventory ?? [];
+  const storeCategories = data?.storeCategories ?? [];
+  const pendingOrders = useMemo(
+    () => (data?.orders ?? []).filter((o) => o.orderStatus.toLowerCase() === 'pending'),
+    [data?.orders]
+  );
+
+  const categories = useMemo(
+    () => ['All', ...Array.from(new Set(inventoryData.map((i) => i.category)))],
+    [inventoryData]
+  );
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return inventoryData.filter((item) => {
+      const matchSearch =
+        !q ||
+        item.name.toLowerCase().includes(q) ||
+        item.sku.toLowerCase().includes(q) ||
+        item.batchCodes.some((c) => c.toLowerCase().includes(q));
+      const matchCat = categoryFilter === 'All' || item.category === categoryFilter;
+      const matchStatus = statusFilter === 'All' || item.status === statusFilter;
+      return matchSearch && matchCat && matchStatus;
+    });
+  }, [inventoryData, search, categoryFilter, statusFilter]);
+
+  const openCalculator = (item: HounslowInventoryRow) => {
+    setCalcItem(item);
+    setCalcUnit(item.unit || 'kg');
+    setCalcQty(1);
+    setCalcBoxSizeKg(Number((item.packMultiplierBase / 1000).toFixed(2)) || 1);
+  };
+
+  const openEditModal = (item: HounslowInventoryRow) => {
+    setEditItem(item);
+    setEditForm({
+      title: item.name,
+      brand: item.brand || 'Madras Flavours',
+      vendor: item.vendor || 'Madras Flavours',
+      categoryId: item.categoryId || storeCategories[0]?.id || '',
+      units: item.unit || 'kg',
+      availableQuantity: item.availableQuantity,
+      price: item.sellingPrice,
+      soldQuantity: item.soldQuantity,
+      isActive: item.isActive,
+    });
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editItem) return;
+    setSavingEdit(true);
+    try {
+      const res = await fetch(`/api/inventory/${encodeURIComponent(editItem.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(editForm),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || 'Update failed');
+      }
+      toast.success(`Updated "${editForm.title}"`);
+      setEditItem(null);
+      await refresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Failed to save item');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleDeleteItem = async (item: HounslowInventoryRow) => {
+    if (!item.storefrontItemId) {
+      toast.error('Only storefront inventory items can be deleted here.');
+      return;
+    }
+    try {
+      const res = await fetch(`/api/inventory/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || 'Delete failed');
+      }
+      toast.success(`Deleted "${item.name}"`);
+      await refresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Delete failed');
+    }
+  };
+
+  const handleAddProduct = async () => {
+    if (!addForm.title.trim()) {
+      toast.error('Product title is required');
+      return;
+    }
+    setSavingAdd(true);
+    try {
+      const res = await fetch('/api/inventory', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...addForm,
+          categoryId: addForm.categoryId || storeCategories[0]?.id || '',
+        }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || 'Create failed');
+      }
+      toast.success(`Added "${addForm.title}" to inventory`);
+      setAddOpen(false);
+      setAddForm({
+        title: '',
+        brand: 'Madras Flavours',
+        vendor: 'Madras Flavours',
+        categoryId: '',
+        units: 'kg',
+        availableQuantity: 0,
+        price: 0,
+        isActive: true,
+      });
+      await refresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Failed to add product');
+    } finally {
+      setSavingAdd(false);
+    }
+  };
+
+  const handleAcceptPendingOrder = async (orderId: string) => {
+    setAcceptingOrderId(orderId);
+    try {
+      const res = await fetch(`/api/invoices/${encodeURIComponent(orderId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderStatus: 'accepted' }),
+      });
+      if (!res.ok) throw new Error('Failed to accept order');
+      toast.success(`Order ${orderId} accepted — items & batch codes added to inventory`);
+      await refresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Accept failed');
+    } finally {
+      setAcceptingOrderId(null);
+    }
+  };
 
   const totalValue = filtered.reduce((s, i) => s + i.totalValue, 0);
-  const lowStockCount = inventoryData.filter(i => i.status === 'low' || i.status === 'critical').length;
-  const expiredCount = inventoryData.filter(i => i.status === 'expired').length;
+  const totalAcceptedUnits = inventoryData.reduce((s, i) => s + i.acceptedOrderQty, 0);
+  const deficitCount = inventoryData.filter((i) => i.status === 'deficit').length;
+  const lowStockCount = inventoryData.filter((i) => i.status === 'low').length;
+
+  const calcResult = useMemo(() => {
+    if (!calcItem) return null;
+    const effectivePackBase =
+      calcUnit.toLowerCase() === 'box' || calcUnit.toLowerCase() === 'boxes'
+        ? (calcBoxSizeKg > 0 ? calcBoxSizeKg * 1000 : calcItem.packMultiplierBase)
+        : calcItem.packMultiplierBase;
+    const pricing = calculateUnitPricing({
+      primaryPrice: calcItem.sellingPrice,
+      primaryUnit: calcItem.unit,
+      selectedQty: calcQty,
+      selectedUnit: calcUnit,
+      packMultiplierBase: effectivePackBase,
+      baseUnitType: calcItem.baseUnitType,
+    });
+    const baseQty = toBaseUnits(calcQty, calcUnit, effectivePackBase, calcItem.baseUnitType);
+    return { ...pricing, baseQty };
+  }, [calcItem, calcUnit, calcQty, calcBoxSizeKg]);
 
   return (
     <AppLayout>
       <div className="flex items-start justify-between mb-6 flex-wrap gap-4">
         <div>
-          <h1 className="page-title">Inventory</h1>
+          <h1 className="page-title">Inventory · {data?.restaurant.name ?? 'All Restaurants'}</h1>
           <p style={{ fontSize: 13.5, color: 'var(--muted-foreground)', marginTop: 4 }}>
-            {scope ? `Real-time stock levels at Madras Flavours ${scope}` : 'Real-time stock levels across all restaurant locations'}
+            Accepted order stock, multi-unit pricing (grams / kgs / boxes), batch codes, and editable storefront inventory
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <button className="btn-secondary" style={{ padding: '8px 12px' }}>
-            <Download size={14} /> Export
+          <button className="btn-secondary" style={{ padding: '8px 12px' }} onClick={() => void refresh()}>
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Sync Live Data
           </button>
-          <button className="btn-primary" style={{ padding: '8px 12px' }}>
-            <Plus size={14} /> Add Stock
+          <button className="btn-primary" style={{ padding: '8px 14px' }} onClick={() => setAddOpen(true)}>
+            <Plus size={14} /> Add Product
           </button>
         </div>
       </div>
@@ -111,46 +268,115 @@ export default function InventoryPage() {
       {/* Summary Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
         <div className="metric-card">
-          <p className="label-text">Total Items</p>
+          <p className="label-text">Tracked SKUs</p>
           <p className="metric-value">{inventoryData.length}</p>
+          <p style={{ fontSize: 11, color: 'var(--muted-foreground)', marginTop: 2 }}>
+            {lowStockCount} low stock
+          </p>
+        </div>
+        <div className="metric-card-success">
+          <p className="label-text">Accepted Orders -&gt; Inv</p>
+          <p className="metric-value" style={{ color: '#166534' }}>{totalAcceptedUnits}</p>
+          <p style={{ fontSize: 11, color: '#166534', marginTop: 2 }}>
+            {pendingOrders.length} orders pending acceptance
+          </p>
         </div>
         <div className="metric-card">
-          <p className="label-text">Stock Value</p>
-          <p className="metric-value" style={{ color: '#166534' }}>£{totalValue.toFixed(2)}</p>
+          <p className="label-text">Positive Stock Value</p>
+          <p className="metric-value">£{totalValue.toFixed(2)}</p>
         </div>
-        <div className={lowStockCount > 0 ? 'metric-card-alert' : 'metric-card'}>
-          <p className="label-text">Low / Critical</p>
-          <p className="metric-value" style={{ color: lowStockCount > 0 ? '#991B1B' : 'var(--foreground)' }}>{lowStockCount}</p>
-        </div>
-        <div className={expiredCount > 0 ? 'metric-card-alert' : 'metric-card'}>
-          <p className="label-text">Expired Batches</p>
-          <p className="metric-value" style={{ color: expiredCount > 0 ? '#991B1B' : 'var(--foreground)' }}>{expiredCount}</p>
+        <div className={deficitCount > 0 ? 'metric-card-alert' : 'metric-card'}>
+          <p className="label-text">Stock Deficit</p>
+          <p className="metric-value" style={{ color: deficitCount > 0 ? '#991B1B' : 'var(--foreground)' }}>
+            {deficitCount}
+          </p>
         </div>
       </div>
 
-      {/* Filters */}
+      {/* Pending Orders Waiting to Enter Inventory */}
+      {pendingOrders.length > 0 && (
+        <div className="card mb-5" style={{ background: '#FFFBEB', borderColor: '#FDE68A' }}>
+          <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
+            <div>
+              <h3 style={{ fontSize: 14, fontWeight: 700, color: '#92400E' }}>
+                Pending Orders Awaiting Acceptance ({pendingOrders.length})
+              </h3>
+              <p style={{ fontSize: 12, color: '#78350F' }}>
+                Accept an order to move its quantities and batch codes into active Restaurant Inventory
+              </p>
+            </div>
+            <Link href="/epos-orders" className="text-xs font-semibold" style={{ color: 'var(--primary)', textDecoration: 'none' }}>
+              View all in Orders →
+            </Link>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {pendingOrders.slice(0, 6).map((po) => (
+              <div
+                key={po.id}
+                className="flex items-center gap-2 rounded-lg bg-white border px-3 py-2"
+                style={{ borderColor: '#FDE68A', fontSize: 12 }}
+              >
+                <div>
+                  <span className="font-mono font-semibold">{po.id}</span>
+                  <span style={{ color: 'var(--muted-foreground)', marginLeft: 6 }}>
+                    {po.restaurantName} · {po.items.length} items (£{po.totalPrice.toFixed(2)})
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={acceptingOrderId === po.id}
+                  onClick={() => void handleAcceptPendingOrder(po.id)}
+                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold border-0 cursor-pointer"
+                  style={{ background: '#DCFCE7', color: '#166534' }}
+                >
+                  <CheckCircle size={11} />
+                  {acceptingOrderId === po.id ? 'Accepting…' : 'Accept'}
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {error && (
+        <div className="card mb-5" style={{ borderColor: '#FECACA', background: '#FEF2F2', color: '#991B1B', fontSize: 13 }}>
+          {error}
+        </div>
+      )}
+
+      {/* Filters + Unit Display Switch */}
       <div className="card mb-5 flex flex-wrap gap-3 items-center">
-        <div className="relative flex-1 min-w-[180px]">
+        <div className="relative flex-1 min-w-[200px]">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--muted-foreground)' }} />
           <input
-            className="input-field pl-8"
-            placeholder="Search by name or SKU..."
+            className="input-field pl-9"
+            placeholder="Search item name, SKU, or batch code..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
-        <select className="input-field" style={{ width: 140 }} value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
-          {categories.map(c => <option key={c}>{c}</option>)}
+        <select className="input-field" style={{ width: 170 }} value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
+          {categories.map((c) => (
+            <option key={c}>{c}</option>
+          ))}
         </select>
-        <select className="input-field" style={{ width: 140 }} value={scope ?? restaurantFilter} disabled={!!scope} onChange={(e) => setRestaurantFilter(e.target.value)}>
-          {restaurants.map(r => <option key={r}>{r}</option>)}
+        <select className="input-field" style={{ width: 140 }} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+          <option value="All">All Statuses</option>
+          <option value="healthy">Healthy</option>
+          <option value="low">Low Stock</option>
+          <option value="deficit">Deficit</option>
         </select>
-        <select className="input-field" style={{ width: 130 }} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-          {statusOptions.map(s => <option key={s}>{s}</option>)}
+        <select
+          className="input-field"
+          style={{ width: 175 }}
+          value={displayUnitMode}
+          onChange={(e) => setDisplayUnitMode(e.target.value as typeof displayUnitMode)}
+          title="Display unit pricing conversion"
+        >
+          <option value="default">Show Default Units</option>
+          <option value="kg">Show in kg / L</option>
+          <option value="g">Show in grams / ml</option>
         </select>
-        <button className="btn-secondary" style={{ padding: '8px 12px' }}>
-          <RefreshCw size={14} />
-        </button>
       </div>
 
       {/* Table */}
@@ -159,108 +385,460 @@ export default function InventoryPage() {
           <table className="data-table">
             <thead>
               <tr>
-                <th>SKU</th>
-                <th>Ingredient</th>
+                <th>Item / Pack Size</th>
                 <th>Category</th>
-                <th>Location</th>
+                <th>Accepted Stock</th>
                 <th>Available</th>
-                <th>Reserved</th>
-                <th>Quarantined</th>
-                <th>Cost/Unit</th>
-                <th>Total Value</th>
-                <th>Expiry</th>
+                <th>Unit &amp; Weight Pricing</th>
+                <th>Batch Codes</th>
                 <th>Status</th>
                 <th>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {filtered.map((item) => (
-                <tr key={item.id} className={selectedItem?.id === item.id ? 'selected' : ''}>
-                  <td><span className="font-mono text-xs" style={{ color: 'var(--muted-foreground)' }}>{item.sku}</span></td>
-                  <td>
-                    <div className="font-medium" style={{ fontSize: 13 }}>{item.name}</div>
-                    <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>{item.batchId}</div>
-                  </td>
-                  <td style={{ fontSize: 12 }}>{item.category}</td>
-                  <td style={{ fontSize: 12 }}>{item.restaurant}</td>
-                  <td>
-                    <span className="font-semibold" style={{ fontSize: 13, color: item.available < item.minStock ? '#991B1B' : '#166534' }}>
-                      {item.available} {item.unit}
-                    </span>
-                  </td>
-                  <td style={{ fontSize: 12 }}>{item.reserved} {item.unit}</td>
-                  <td style={{ fontSize: 12, color: item.quarantined > 0 ? '#92400E' : 'var(--muted-foreground)' }}>{item.quarantined} {item.unit}</td>
-                  <td style={{ fontSize: 12 }}>£{item.costPerUnit.toFixed(2)}/{item.unit}</td>
-                  <td style={{ fontSize: 12, fontWeight: 600 }}>£{item.totalValue.toFixed(2)}</td>
-                  <td style={{ fontSize: 11, color: item.status === 'expired' ? '#991B1B' : 'var(--muted-foreground)' }}>{item.expiryDate}</td>
-                  <td>
-                    <span style={{
-                      display: 'inline-block',
-                      padding: '2px 8px',
-                      borderRadius: 4,
-                      fontSize: 11,
-                      fontWeight: 600,
-                      background: statusColors[item.status] + '22',
-                      color: statusColors[item.status],
-                      textTransform: 'capitalize',
-                    }}>
-                      {item.status === 'critical' && <AlertTriangle size={10} style={{ display: 'inline', marginRight: 3 }} />}
-                      {item.status === 'low' && <TrendingDown size={10} style={{ display: 'inline', marginRight: 3 }} />}
-                      {item.status}
-                    </span>
-                  </td>
-                  <td>
-                    <button
-                      className="btn-secondary"
-                      style={{ padding: '4px 10px', fontSize: 11 }}
-                      onClick={() => setSelectedItem(item)}
-                    >
-                      <Eye size={12} /> View
-                    </button>
+              {loading && inventoryData.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
+                    Loading inventory…
                   </td>
                 </tr>
-              ))}
+              ) : filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
+                    No inventory items matched your filters.
+                  </td>
+                </tr>
+              ) : (
+                filtered.map((item) => {
+                  const st = statusColors[item.status] ?? statusColors.healthy;
+                  const pricing = calculateUnitPricing({
+                    primaryPrice: item.sellingPrice,
+                    primaryUnit: item.unit,
+                    selectedQty: 1,
+                    selectedUnit: item.unit,
+                    packMultiplierBase: item.packMultiplierBase,
+                    baseUnitType: item.baseUnitType,
+                  });
+
+                  const convertedStockDisplay =
+                    displayUnitMode === 'kg'
+                      ? `${((item.availableQuantity * item.packMultiplierBase) / 1000).toFixed(2)} ${pricing.majorUnitLabel}`
+                      : displayUnitMode === 'g'
+                        ? `${Math.round(item.availableQuantity * item.packMultiplierBase).toLocaleString()} ${pricing.baseUnitLabel}`
+                        : `${item.availableQuantity} ${item.unit}`;
+
+                  return (
+                    <tr key={item.id}>
+                      <td>
+                        <div style={{ fontSize: 13, fontWeight: 600 }}>{item.name}</div>
+                        <div style={{ fontSize: 11, color: 'var(--muted-foreground)', fontFamily: 'monospace' }}>
+                          {item.sku} · 1 {item.unit} = {item.packMultiplierBase} {pricing.baseUnitLabel}
+                        </div>
+                      </td>
+                      <td style={{ fontSize: 12 }}>{item.category}</td>
+                      <td>
+                        <div style={{ fontSize: 13, fontWeight: 700, color: '#166534' }}>
+                          {item.acceptedOrderQty} {item.unit}
+                        </div>
+                        {item.pendingOrderQty > 0 && (
+                          <div style={{ fontSize: 11, color: '#92400E' }}>
+                            +{item.pendingOrderQty} pending
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <span
+                          style={{
+                            fontSize: 13,
+                            fontWeight: 700,
+                            color: item.availableQuantity < 0 ? '#991B1B' : 'var(--foreground)',
+                          }}
+                        >
+                          {convertedStockDisplay}
+                        </span>
+                      </td>
+                      <td style={{ fontSize: 12 }}>
+                        <div style={{ fontWeight: 700 }}>
+                          £{item.sellingPrice.toFixed(2)} / {item.unit}
+                        </div>
+                        <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>
+                          £{pricing.pricePerKgOrL.toFixed(2)}/{pricing.majorUnitLabel} · £{pricing.pricePerSmallUnit.toFixed(4)}/{pricing.baseUnitLabel}
+                        </div>
+                      </td>
+                      <td>
+                        <div className="flex flex-wrap gap-1 max-w-[210px]">
+                          {item.batchCodes.length === 0 ? (
+                            <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Unmapped</span>
+                          ) : (
+                            item.batchCodes.slice(0, 3).map((code) => (
+                              <Link
+                                key={code}
+                                href={`/batch-genealogy?batch=${encodeURIComponent(code)}`}
+                                className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-mono font-semibold"
+                                style={{
+                                  background: code.startsWith('DEFICIT-') ? '#FEE2E2' : '#DCFCE7',
+                                  color: code.startsWith('DEFICIT-') ? '#991B1B' : '#166534',
+                                  textDecoration: 'none',
+                                }}
+                              >
+                                {code}
+                              </Link>
+                            ))
+                          )}
+                          {item.batchCodes.length > 3 && (
+                            <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>
+                              +{item.batchCodes.length - 3}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td>
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            padding: '2px 8px',
+                            borderRadius: 4,
+                            fontSize: 11,
+                            fontWeight: 600,
+                            background: st.bg,
+                            color: st.text,
+                          }}
+                        >
+                          {item.status === 'deficit' && <AlertTriangle size={10} />}
+                          {st.label}
+                        </span>
+                      </td>
+                      <td>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            style={{ padding: '4px 8px', fontSize: 11.5 }}
+                            onClick={() => openCalculator(item)}
+                            title="Quantity & Unit Price Calculator (g/kg/Box)"
+                          >
+                            <Calculator size={12} /> Qty Price
+                          </button>
+                          {item.storefrontItemId && (
+                            <>
+                              <button
+                                type="button"
+                                className="btn-secondary"
+                                style={{ padding: '4px 8px', fontSize: 11.5 }}
+                                onClick={() => openEditModal(item)}
+                              >
+                                <Edit3 size={12} /> Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-ghost"
+                                style={{ padding: 5, color: '#991B1B' }}
+                                onClick={() => void handleDeleteItem(item)}
+                                title="Delete item"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
-        <div className="px-4 py-3 border-t" style={{ borderColor: 'var(--border)', fontSize: 12, color: 'var(--muted-foreground)' }}>
-          Showing {filtered.length} of {inventoryData.length} items · Total value: £{filtered.reduce((s, i) => s + i.totalValue, 0).toFixed(2)}
-        </div>
       </div>
 
-      {/* Detail Panel */}
-      {selectedItem && (
-        <div className="fixed inset-0 z-50 flex justify-end" style={{ background: 'rgba(0,0,0,0.4)' }} onClick={() => setSelectedItem(null)}>
-          <div className="h-full overflow-y-auto shadow-2xl" style={{ width: 420, background: 'var(--card)', padding: 28 }} onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between mb-6">
-              <h2 style={{ fontSize: 17, fontWeight: 700 }}>{selectedItem.name}</h2>
-              <button onClick={() => setSelectedItem(null)} style={{ fontSize: 20, color: 'var(--muted-foreground)', background: 'none', border: 'none', cursor: 'pointer' }}>×</button>
+      {/* Multi-Unit Quantity & Price Calculator Modal */}
+      {calcItem && calcResult && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: 'rgba(0,0,0,0.45)' }}
+          onClick={() => setCalcItem(null)}
+        >
+          <div className="card w-full max-w-xl" style={{ background: 'var(--card)' }} onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start justify-between mb-4">
+              <div>
+                <h3 style={{ fontSize: 16, fontWeight: 700 }} className="flex items-center gap-2">
+                  <Calculator size={17} style={{ color: 'var(--primary)' }} />
+                  Unit &amp; Quantity Price Calculator · {calcItem.name}
+                </h3>
+                <p style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>
+                  Base Rate: £{calcItem.sellingPrice.toFixed(2)} per {calcItem.unit} ({calcItem.packMultiplierBase} {calcResult.baseUnitLabel})
+                </p>
+              </div>
+              <button type="button" className="btn-ghost p-1.5" onClick={() => setCalcItem(null)}>
+                <X size={16} />
+              </button>
             </div>
-            <div className="space-y-4">
-              {[
-                ['SKU', selectedItem.sku],
-                ['Batch ID', selectedItem.batchId],
-                ['Category', selectedItem.category],
-                ['Location', selectedItem.restaurant],
-                ['Available', `${selectedItem.available} ${selectedItem.unit}`],
-                ['Reserved', `${selectedItem.reserved} ${selectedItem.unit}`],
-                ['Quarantined', `${selectedItem.quarantined} ${selectedItem.unit}`],
-                ['Cost per Unit', `£${selectedItem.costPerUnit.toFixed(2)}/${selectedItem.unit}`],
-                ['Total Value', `£${selectedItem.totalValue.toFixed(2)}`],
-                ['Min Stock', `${selectedItem.minStock} ${selectedItem.unit}`],
-                ['Max Stock', `${selectedItem.maxStock} ${selectedItem.unit}`],
-                ['Expiry Date', selectedItem.expiryDate],
-                ['Status', selectedItem.status.toUpperCase()],
-              ].map(([label, value]) => (
-                <div key={label} className="flex justify-between items-center py-2 border-b" style={{ borderColor: 'var(--border)' }}>
-                  <span style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>{label}</span>
-                  <span style={{ fontSize: 13, fontWeight: 600 }}>{value}</span>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
+              <div>
+                <label className="label-text block mb-1">Select Unit</label>
+                <select className="input-field" value={calcUnit} onChange={(e) => setCalcUnit(e.target.value)}>
+                  {getAvailableUnitsForItem(calcItem.unit, calcItem.baseUnitType).map((u) => (
+                    <option key={u} value={u}>{u}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="label-text block mb-1">Quantity ({calcUnit})</label>
+                <input
+                  type="number"
+                  min={0}
+                  step={calcUnit === 'g' || calcUnit === 'ml' ? 50 : 0.5}
+                  className="input-field"
+                  value={calcQty}
+                  onChange={(e) => setCalcQty(Number(e.target.value) || 0)}
+                />
+              </div>
+              {(calcUnit.toLowerCase() === 'box' || calcUnit.toLowerCase() === 'boxes') && (
+                <div>
+                  <label className="label-text block mb-1">Box Size ({calcResult.majorUnitLabel})</label>
+                  <input
+                    type="number"
+                    min={0.1}
+                    step={0.5}
+                    className="input-field"
+                    value={calcBoxSizeKg}
+                    onChange={(e) => setCalcBoxSizeKg(Number(e.target.value) || 1)}
+                  />
                 </div>
-              ))}
+              )}
             </div>
-            <div className="mt-6 flex gap-2">
-              <button className="btn-primary flex-1" style={{ padding: '10px' }}>Adjust Stock</button>
-              <button className="btn-secondary flex-1" style={{ padding: '10px' }}>View Ledger</button>
+
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+              <div className="p-3 rounded" style={{ background: '#F0FDF4', border: '1px solid #BBF7D0' }}>
+                <div style={{ fontSize: 11, color: '#166534' }}>Calculated Price</div>
+                <div style={{ fontSize: 18, fontWeight: 700, color: '#166534' }}>£{calcResult.totalPrice.toFixed(2)}</div>
+              </div>
+              <div className="p-3 rounded" style={{ background: 'var(--background)' }}>
+                <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Rate per {calcUnit}</div>
+                <div style={{ fontSize: 15, fontWeight: 700 }}>£{calcResult.unitPriceInSelected.toFixed(4)}</div>
+              </div>
+              <div className="p-3 rounded" style={{ background: 'var(--background)' }}>
+                <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Rate per {calcResult.majorUnitLabel}</div>
+                <div style={{ fontSize: 15, fontWeight: 700 }}>£{calcResult.pricePerKgOrL.toFixed(2)}</div>
+              </div>
+              <div className="p-3 rounded" style={{ background: 'var(--background)' }}>
+                <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Converted Base Qty</div>
+                <div style={{ fontSize: 15, fontWeight: 700 }}>
+                  {calcResult.baseQty.toLocaleString()} {calcResult.baseUnitLabel}
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>Linked Batch Codes</div>
+              {calcItem.batchCodes.length === 0 ? (
+                <p style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>No batch codes linked yet.</p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {calcItem.batchCodes.map((code) => (
+                    <Link
+                      key={code}
+                      href={`/batch-genealogy?batch=${encodeURIComponent(code)}`}
+                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-mono font-semibold"
+                      style={{ background: '#DBEAFE', color: '#1E40AF', textDecoration: 'none' }}
+                    >
+                      {code} <ExternalLink size={10} />
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Item Modal (MF-kitchen-web parity) */}
+      {editItem && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: 'rgba(0,0,0,0.45)' }}
+          onClick={() => setEditItem(null)}
+        >
+          <div className="card w-full max-w-2xl" style={{ background: 'var(--card)' }} onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start justify-between mb-4 pb-3 border-b" style={{ borderColor: 'var(--border)' }}>
+              <div>
+                <h3 style={{ fontSize: 16, fontWeight: 700 }}>Edit Inventory Item · {editItem.name}</h3>
+                <p style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>{editItem.sku}</p>
+              </div>
+              <button type="button" className="btn-ghost p-1.5" onClick={() => setEditItem(null)}>
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-5">
+              <div>
+                <label className="label-text block mb-1">Title</label>
+                <input className="input-field" value={editForm.title} onChange={(e) => setEditForm({ ...editForm, title: e.target.value })} />
+              </div>
+              <div>
+                <label className="label-text block mb-1">Brand</label>
+                <input className="input-field" value={editForm.brand} onChange={(e) => setEditForm({ ...editForm, brand: e.target.value })} />
+              </div>
+              <div>
+                <label className="label-text block mb-1">Vendor</label>
+                <input className="input-field" value={editForm.vendor} onChange={(e) => setEditForm({ ...editForm, vendor: e.target.value })} />
+              </div>
+              <div>
+                <label className="label-text block mb-1">Category</label>
+                <select className="input-field" value={editForm.categoryId} onChange={(e) => setEditForm({ ...editForm, categoryId: e.target.value })}>
+                  {storeCategories.map((c) => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="label-text block mb-1">Units (kg, g, Box, Packets…)</label>
+                <select className="input-field" value={UNIT_OPTIONS.includes(editForm.units) ? editForm.units : 'Other'} onChange={(e) => setEditForm({ ...editForm, units: e.target.value })}>
+                  {!UNIT_OPTIONS.includes(editForm.units) && <option value="Other">{editForm.units}</option>}
+                  {UNIT_OPTIONS.map((u) => (
+                    <option key={u} value={u}>{u}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="label-text block mb-1">Available Quantity ({editForm.units})</label>
+                <input
+                  type="number"
+                  step={0.1}
+                  className="input-field"
+                  value={editForm.availableQuantity}
+                  onChange={(e) => setEditForm({ ...editForm, availableQuantity: Number(e.target.value) })}
+                />
+              </div>
+              <div>
+                <label className="label-text block mb-1">Price per {editForm.units} (£)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step={0.01}
+                  className="input-field"
+                  value={editForm.price}
+                  onChange={(e) => setEditForm({ ...editForm, price: Number(e.target.value) })}
+                />
+              </div>
+              <div>
+                <label className="label-text block mb-1">Sold Quantity</label>
+                <input
+                  type="number"
+                  min={0}
+                  className="input-field"
+                  value={editForm.soldQuantity}
+                  onChange={(e) => setEditForm({ ...editForm, soldQuantity: Number(e.target.value) })}
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={editForm.isActive}
+                  onChange={(e) => setEditForm({ ...editForm, isActive: e.target.checked })}
+                />
+                Active in Storefront
+              </label>
+              <div className="flex gap-2">
+                <button type="button" className="btn-secondary" onClick={() => setEditItem(null)}>Cancel</button>
+                <button type="button" className="btn-primary" disabled={savingEdit} onClick={() => void handleSaveEdit()}>
+                  <Save size={14} /> {savingEdit ? 'Saving…' : 'Save Item'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add Product Modal (MF-kitchen-web parity) */}
+      {addOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: 'rgba(0,0,0,0.45)' }}
+          onClick={() => setAddOpen(false)}
+        >
+          <div className="card w-full max-w-2xl" style={{ background: 'var(--card)' }} onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start justify-between mb-4 pb-3 border-b" style={{ borderColor: 'var(--border)' }}>
+              <h3 style={{ fontSize: 16, fontWeight: 700 }}>Add New Product</h3>
+              <button type="button" className="btn-ghost p-1.5" onClick={() => setAddOpen(false)}>
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-5">
+              <div>
+                <label className="label-text block mb-1">Title *</label>
+                <input className="input-field" value={addForm.title} onChange={(e) => setAddForm({ ...addForm, title: e.target.value })} placeholder="e.g. Dosa Batter 5kg" />
+              </div>
+              <div>
+                <label className="label-text block mb-1">Brand</label>
+                <input className="input-field" value={addForm.brand} onChange={(e) => setAddForm({ ...addForm, brand: e.target.value })} />
+              </div>
+              <div>
+                <label className="label-text block mb-1">Vendor</label>
+                <input className="input-field" value={addForm.vendor} onChange={(e) => setAddForm({ ...addForm, vendor: e.target.value })} />
+              </div>
+              <div>
+                <label className="label-text block mb-1">Category</label>
+                <select className="input-field" value={addForm.categoryId || storeCategories[0]?.id || ''} onChange={(e) => setAddForm({ ...addForm, categoryId: e.target.value })}>
+                  {storeCategories.map((c) => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="label-text block mb-1">Unit</label>
+                <select className="input-field" value={addForm.units} onChange={(e) => setAddForm({ ...addForm, units: e.target.value })}>
+                  {UNIT_OPTIONS.map((u) => (
+                    <option key={u} value={u}>{u}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="label-text block mb-1">Initial Quantity ({addForm.units})</label>
+                <input
+                  type="number"
+                  min={0}
+                  step={0.1}
+                  className="input-field"
+                  value={addForm.availableQuantity}
+                  onChange={(e) => setAddForm({ ...addForm, availableQuantity: Number(e.target.value) })}
+                />
+              </div>
+              <div>
+                <label className="label-text block mb-1">Price per {addForm.units} (£)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step={0.01}
+                  className="input-field"
+                  value={addForm.price}
+                  onChange={(e) => setAddForm({ ...addForm, price: Number(e.target.value) })}
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={addForm.isActive}
+                  onChange={(e) => setAddForm({ ...addForm, isActive: e.target.checked })}
+                />
+                Active in Storefront
+              </label>
+              <div className="flex gap-2">
+                <button type="button" className="btn-secondary" onClick={() => setAddOpen(false)}>Cancel</button>
+                <button type="button" className="btn-primary" disabled={savingAdd} onClick={() => void handleAddProduct()}>
+                  <Plus size={14} /> {savingAdd ? 'Adding…' : 'Add Product'}
+                </button>
+              </div>
             </div>
           </div>
         </div>

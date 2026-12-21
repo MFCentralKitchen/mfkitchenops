@@ -1,0 +1,1520 @@
+import {
+  BatchType,
+  CKInventoryOption,
+  HounslowActivityEvent,
+  HounslowAlert,
+  HounslowBatchAllocation,
+  HounslowDispatchRow,
+  HounslowInventoryRow,
+  HounslowOrder,
+  HounslowOrderLine,
+  HounslowOrderTrendPoint,
+  HounslowProductJourney,
+  HounslowRecipeCostRow,
+  HounslowTrackingSnapshot,
+  HounslowWastageRow,
+  JourneyStep,
+  RestaurantComparisonRow,
+  RestaurantOption,
+  TraceNode,
+  UnifiedBatchRecord,
+} from './types';
+import { HierarchyStep, inferPackMultiplierBase } from '@/lib/units/unitConversion';
+
+export const HOUNSLOW_USER_ID = 'siwJnQooDjEYtCJ7elZT';
+const CK_PROJECT_ID = 'mf-central-kitchen';
+export const CK_FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${CK_PROJECT_ID}/databases/(default)/documents`;
+
+export interface FirestoreValue {
+  stringValue?: string;
+  integerValue?: string;
+  doubleValue?: number;
+  booleanValue?: boolean;
+  timestampValue?: string;
+  nullValue?: null;
+  arrayValue?: { values?: FirestoreValue[] };
+  mapValue?: { fields?: Record<string, FirestoreValue> };
+}
+
+export interface FirestoreDoc {
+  name: string;
+  fields?: Record<string, FirestoreValue>;
+}
+
+export function parseValue(val?: FirestoreValue): unknown {
+  if (!val) return undefined;
+  if ('stringValue' in val) return val.stringValue;
+  if ('integerValue' in val) return Number(val.integerValue);
+  if ('doubleValue' in val) return Number(val.doubleValue);
+  if ('booleanValue' in val) return Boolean(val.booleanValue);
+  if ('timestampValue' in val) return val.timestampValue;
+  if ('nullValue' in val) return null;
+  if ('arrayValue' in val) return (val.arrayValue?.values ?? []).map(parseValue);
+  if ('mapValue' in val) {
+    const out: Record<string, unknown> = {};
+    const fields = val.mapValue?.fields ?? {};
+    for (const [k, v] of Object.entries(fields)) {
+      out[k] = parseValue(v);
+    }
+    return out;
+  }
+  return undefined;
+}
+
+export function docToObject(doc?: FirestoreDoc): Record<string, unknown> | null {
+  if (!doc || !doc.name) return null;
+  const id = doc.name.split('/').pop() ?? '';
+  const obj: Record<string, unknown> = { id };
+  for (const [k, v] of Object.entries(doc.fields ?? {})) {
+    obj[k] = parseValue(v);
+  }
+  return obj;
+}
+
+export async function fetchCollection(
+  collectionId: string,
+  pageSize = 300
+): Promise<Record<string, unknown>[]> {
+  const results: Record<string, unknown>[] = [];
+  let pageToken = '';
+  let pages = 0;
+
+  do {
+    const url =
+      `${CK_FIRESTORE_BASE}/${collectionId}?pageSize=${pageSize}` +
+      (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '');
+    const res = await fetch(url, { cache: 'no-store' });
+    if (!res.ok) {
+      throw new Error(`Firestore GET ${collectionId} failed (${res.status})`);
+    }
+    const json = (await res.json()) as { documents?: FirestoreDoc[]; nextPageToken?: string };
+    for (const d of json.documents ?? []) {
+      const parsed = docToObject(d);
+      if (parsed) results.push(parsed);
+    }
+    pageToken = json.nextPageToken ?? '';
+    pages += 1;
+  } while (pageToken && pages < 10);
+
+  return results;
+}
+
+export async function runQuery(structuredQuery: Record<string, unknown>): Promise<Record<string, unknown>[]> {
+  const res = await fetch(`${CK_FIRESTORE_BASE}:runQuery`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ structuredQuery }),
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    throw new Error(`Firestore runQuery failed (${res.status})`);
+  }
+  const rows = (await res.json()) as { document?: FirestoreDoc }[];
+  return rows
+    .map((r) => docToObject(r.document))
+    .filter((x): x is Record<string, unknown> => x !== null);
+}
+
+function num(v: unknown, fallback = 0): number {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string' && v.trim() !== '') {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fallback;
+  }
+  return fallback;
+}
+
+function str(v: unknown, fallback = ''): string {
+  return typeof v === 'string' ? v : v != null ? String(v) : fallback;
+}
+
+function formatDisplayQty(baseQty: number, baseUnitType: string): { qty: number; unit: string } {
+  const u = (baseUnitType || '').toLowerCase();
+  if (u === 'kg' || u === 'g') {
+    return { qty: Number((baseQty / 1000).toFixed(2)), unit: 'kg' };
+  }
+  if (u === 'l' || u === 'ml') {
+    return { qty: Number((baseQty / 1000).toFixed(2)), unit: 'L' };
+  }
+  return { qty: Number(baseQty.toFixed(2)), unit: baseUnitType || 'pcs' };
+}
+
+function shortDate(iso?: string): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  return d.toISOString().slice(0, 10);
+}
+
+interface SharedCatalog {
+  userDocs: Record<string, unknown>[];
+  batchDocs: Record<string, unknown>[];
+  stockInDocs: Record<string, unknown>[];
+  recipeDocs: Record<string, unknown>[];
+  ckInvDocs: Record<string, unknown>[];
+  storeItemDocs: Record<string, unknown>[];
+  categoryDocs: Record<string, unknown>[];
+  dispatchDocs: Record<string, unknown>[];
+  expiresAt: number;
+}
+
+let sharedCatalogCache: SharedCatalog | null = null;
+const snapshotCache = new Map<string, { data: HounslowTrackingSnapshot; expiresAt: number }>();
+const CACHE_TTL_MS = 30_000;
+
+export function invalidateTrackingCache() {
+  sharedCatalogCache = null;
+  snapshotCache.clear();
+}
+
+export function encodeFirestoreValue(val: unknown): FirestoreValue {
+  if (val === null || val === undefined) return { nullValue: null };
+  if (typeof val === 'string') return { stringValue: val };
+  if (typeof val === 'boolean') return { booleanValue: val };
+  if (typeof val === 'number') {
+    if (Number.isInteger(val)) return { integerValue: String(val) };
+    return { doubleValue: val };
+  }
+  if (Array.isArray(val)) {
+    return { arrayValue: { values: val.map(encodeFirestoreValue) } };
+  }
+  if (typeof val === 'object') {
+    const fields: Record<string, FirestoreValue> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (v !== undefined) fields[k] = encodeFirestoreValue(v);
+    }
+    return { mapValue: { fields } };
+  }
+  return { stringValue: String(val) };
+}
+
+async function getSharedCatalog(forceRefresh = false): Promise<SharedCatalog> {
+  if (!forceRefresh && sharedCatalogCache && Date.now() < sharedCatalogCache.expiresAt) {
+    return sharedCatalogCache;
+  }
+
+  const [
+    userDocs,
+    batchDocs,
+    stockInDocs,
+    recipeDocs,
+    ckInvDocs,
+    storeItemDocs,
+    categoryDocs,
+    dispatchDocs,
+  ] = await Promise.all([
+    fetchCollection('users', 100),
+    runQuery({
+      from: [{ collectionId: 'ck_batches' }],
+      select: {
+        fields: [
+          { fieldPath: 'batchId' },
+          { fieldPath: 'batchCode' },
+          { fieldPath: 'recipeId' },
+          { fieldPath: 'recipeName' },
+          { fieldPath: 'recipeCode' },
+          { fieldPath: 'category' },
+          { fieldPath: 'status' },
+          { fieldPath: 'plannedYield' },
+          { fieldPath: 'actualYield' },
+          { fieldPath: 'remainingYield' },
+          { fieldPath: 'remainingQuantityBase' },
+          { fieldPath: 'plannedYieldUnit' },
+          { fieldPath: 'expiryDate' },
+          { fieldPath: 'createdAt' },
+          { fieldPath: 'completedAt' },
+          { fieldPath: 'producedItemId' },
+          { fieldPath: 'stationId' },
+          { fieldPath: 'ingredients' },
+          { fieldPath: 'packingResults' },
+        ],
+      },
+      orderBy: [{ field: { fieldPath: 'createdAt' }, direction: 'DESCENDING' }],
+      limit: 500,
+    }),
+    fetchCollection('ck_stock_in', 300),
+    fetchCollection('ck_recipes', 200),
+    fetchCollection('ck_inventory', 300),
+    fetchCollection('inventoryItems', 300),
+    fetchCollection('inventoryCategory', 100),
+    runQuery({
+      from: [{ collectionId: 'ck_stock_out' }],
+      orderBy: [{ field: { fieldPath: 'createdAt' }, direction: 'DESCENDING' }],
+      limit: 100,
+    }),
+  ]);
+
+  sharedCatalogCache = {
+    userDocs,
+    batchDocs,
+    stockInDocs,
+    recipeDocs,
+    ckInvDocs,
+    storeItemDocs,
+    categoryDocs,
+    dispatchDocs,
+    expiresAt: Date.now() + CACHE_TTL_MS,
+  };
+  return sharedCatalogCache;
+}
+
+export async function getTrackingSnapshot(
+  restaurantId = 'all',
+  forceRefresh = false
+): Promise<HounslowTrackingSnapshot> {
+  const scopeKey = restaurantId && restaurantId.trim() ? restaurantId.trim() : 'all';
+  const cached = snapshotCache.get(scopeKey);
+  if (!forceRefresh && cached && Date.now() < cached.expiresAt) {
+    return cached.data;
+  }
+
+  const isAll = scopeKey === 'all';
+
+  const [catalog, invoiceDocs, wastageDocs] = await Promise.all([
+    getSharedCatalog(forceRefresh),
+    isAll
+      ? runQuery({
+          from: [{ collectionId: 'invoices' }],
+          orderBy: [{ field: { fieldPath: 'createdAt' }, direction: 'DESCENDING' }],
+          limit: 300,
+        })
+      : runQuery({
+          from: [{ collectionId: 'invoices' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'userId' },
+              op: 'EQUAL',
+              value: { stringValue: scopeKey },
+            },
+          },
+          orderBy: [{ field: { fieldPath: 'createdAt' }, direction: 'DESCENDING' }],
+          limit: 150,
+        }),
+    isAll
+      ? runQuery({
+          from: [{ collectionId: 'wastage' }],
+          limit: 300,
+        })
+      : runQuery({
+          from: [{ collectionId: 'wastage' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'userId' },
+              op: 'EQUAL',
+              value: { stringValue: scopeKey },
+            },
+          },
+          limit: 150,
+        }),
+  ]);
+
+  const {
+    userDocs,
+    batchDocs,
+    stockInDocs,
+    recipeDocs,
+    ckInvDocs,
+    storeItemDocs,
+    categoryDocs,
+    dispatchDocs,
+  } = catalog;
+
+  const restaurants: RestaurantOption[] = userDocs
+    .map((u) => {
+      const id = str(u.id);
+      const name = str(u.restaurantName || u.name || id).trim();
+      return {
+        id,
+        name,
+        contactName: str(u.name, name).trim(),
+        email: str(u.email).trim().toLowerCase(),
+        phone: str(u.phone) || undefined,
+        address: str(u.address) || undefined,
+        isCentralKitchen: id === 'X2GUykwaUnfi8nHiBsaE' || name.toUpperCase() === 'MF CPU',
+      };
+    })
+    .filter((r) => r.name.length > 0)
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  const restaurantById = new Map<string, RestaurantOption>();
+  for (const r of restaurants) {
+    restaurantById.set(r.id, r);
+  }
+
+  const activeRest = isAll ? null : restaurantById.get(scopeKey);
+  const restaurant = isAll
+    ? {
+        id: 'all',
+        name: 'All Restaurants',
+        email: 'all@madrasflavours.co.uk',
+      }
+    : {
+        id: scopeKey,
+        name: activeRest?.name ?? 'Selected Restaurant',
+        email: activeRest?.email ?? '',
+      };
+
+  // Lookup maps
+  const categoryNameById = new Map<string, string>();
+  for (const c of categoryDocs) {
+    categoryNameById.set(str(c.id), str(c.category || c.name || 'Uncategorized'));
+  }
+
+  const ckInvById = new Map<string, Record<string, unknown>>();
+  const ckInventoryCatalog: CKInventoryOption[] = [];
+  for (const item of ckInvDocs) {
+    const id = str(item.id);
+    ckInvById.set(id, item);
+    ckInventoryCatalog.push({
+      id,
+      itemCode: str(item.itemCode, id.slice(0, 6)),
+      name: str(item.name, 'Item'),
+      baseUnitType: str(item.baseUnitType, 'kg'),
+      stockBase: num(item.stockBase),
+      actualPriceBase: num(item.actualPriceBase),
+      topLevelCostPrice: num(item.topLevelCostPrice),
+    });
+  }
+  ckInventoryCatalog.sort((a, b) => a.name.localeCompare(b.name));
+
+  const storeItemById = new Map<string, Record<string, unknown>>();
+  const storeItemByCkId = new Map<string, Record<string, unknown>>();
+  const storeItemByTitle = new Map<string, Record<string, unknown>>();
+  for (const s of storeItemDocs) {
+    storeItemById.set(str(s.id), s);
+    const ckId = str(s.ckMappedItemId);
+    if (ckId) storeItemByCkId.set(ckId, s);
+    const t = str(s.title).trim().toLowerCase();
+    if (t) storeItemByTitle.set(t, s);
+  }
+
+  const batchByDocId = new Map<string, Record<string, unknown>>();
+  const batchesByCode = new Map<string, Record<string, unknown>[]>();
+  for (const b of batchDocs) {
+    batchByDocId.set(str(b.id), b);
+    const code = str(b.batchCode).trim();
+    if (code) {
+      const list = batchesByCode.get(code) ?? [];
+      list.push(b);
+      batchesByCode.set(code, list);
+    }
+  }
+
+  const stockInByDocId = new Map<string, Record<string, unknown>>();
+  const stockInByCode = new Map<string, Record<string, unknown>[]>();
+  const stockInByItemId = new Map<string, Record<string, unknown>[]>();
+  for (const si of stockInDocs) {
+    stockInByDocId.set(str(si.id), si);
+    const code = str(si.batchCode || si.invoiceNumber).trim();
+    if (code) {
+      const list = stockInByCode.get(code) ?? [];
+      list.push(si);
+      stockInByCode.set(code, list);
+    }
+    const itemId = str(si.itemId);
+    if (itemId) {
+      const list = stockInByItemId.get(itemId) ?? [];
+      list.push(si);
+      stockInByItemId.set(itemId, list);
+    }
+  }
+
+  const recipeById = new Map<string, Record<string, unknown>>();
+  for (const r of recipeDocs) {
+    recipeById.set(str(r.id), r);
+  }
+
+  // 1. Parse Orders (invoices)
+  const orders: HounslowOrder[] = invoiceDocs.map((inv) => {
+    const rawItems = Array.isArray(inv.items) ? (inv.items as Record<string, unknown>[]) : [];
+    const orderBatchSet = new Set<string>();
+    let hasDeficit = false;
+    const uId = str(inv.userId);
+    const rName = str(inv.restaurantName || restaurantById.get(uId)?.name, 'Restaurant').trim();
+
+    const items: HounslowOrderLine[] = rawItems.map((it) => {
+      const qty = num(it.quantity);
+      const price = num(it.price);
+      const rawBatchCodes = Array.isArray(it.batchCodes)
+        ? (it.batchCodes as unknown[]).map((c) => str(c)).filter(Boolean)
+        : [];
+      const rawAllocs = Array.isArray(it.batchAllocations)
+        ? (it.batchAllocations as Record<string, unknown>[])
+        : [];
+
+      const batchAllocations: HounslowBatchAllocation[] = rawAllocs.map((a) => {
+        const bCode = str(a.batchCode || a.batchId);
+        const bId = str(a.batchId);
+        const source = str(a.source);
+        let batchType: BatchType | 'deficit' = 'production';
+        if (bCode.startsWith('DEFICIT-') || bId.startsWith('DEFICIT-') || source === 'deficit') {
+          batchType = 'deficit';
+          hasDeficit = true;
+        } else if (source === 'stock_in' || stockInByDocId.has(bId)) {
+          batchType = 'raw_grn';
+        } else if (batchByDocId.has(bId) || batchesByCode.has(bCode)) {
+          batchType = 'production';
+        } else if (stockInByCode.has(bCode)) {
+          batchType = 'raw_grn';
+        }
+
+        if (bCode) orderBatchSet.add(bCode);
+
+        return {
+          batchCode: bCode,
+          batchId: bId,
+          batchType,
+          packingTypeId: str(a.packingTypeId) || undefined,
+          quantity: num(a.quantity),
+          source: source || undefined,
+        };
+      });
+
+      rawBatchCodes.forEach((c) => {
+        orderBatchSet.add(c);
+        if (c.startsWith('DEFICIT-')) hasDeficit = true;
+      });
+
+      return {
+        title: str(it.title).trim(),
+        brand: str(it.brand, 'Madras Flavours'),
+        units: str(it.units, 'Each'),
+        price,
+        quantity: qty,
+        lineTotal: Number((qty * price).toFixed(2)),
+        ckMappedItemId: str(it.ckMappedItemId) || undefined,
+        ckMappedPackingTypeId: str(it.ckMappedPackingTypeId) || undefined,
+        stockProcessed: Boolean(it._stockProcessed),
+        batchCodes: rawBatchCodes,
+        batchAllocations,
+      };
+    });
+
+    const isPaidFlag =
+      Boolean(inv.isBillPaid) ||
+      str(inv.paymentStatus).toLowerCase() === 'paid';
+
+    const discTypeRaw = str(inv.discountType, 'none').toLowerCase();
+    const discountType: 'none' | 'percent' | 'fixed' =
+      discTypeRaw === 'percent' ? 'percent' : discTypeRaw === 'fixed' ? 'fixed' : 'none';
+
+    return {
+      id: str(inv.id),
+      restaurantName: rName,
+      userId: uId,
+      name: str(inv.name) || undefined,
+      email: str(inv.email) || undefined,
+      phone: str(inv.phone) || undefined,
+      address: str(inv.address) || undefined,
+      createdAt: str(inv.createdAt),
+      updatedAt: str(inv.updatedAt) || undefined,
+      orderStatus: str(inv.orderStatus, 'pending'),
+      paymentStatus: str(inv.paymentStatus) || (isPaidFlag ? 'Paid' : 'Pending'),
+      isBillPaid: isPaidFlag,
+      totalPrice: num(inv.totalPrice),
+      discountedTotal: inv.discountedTotal != null ? num(inv.discountedTotal) : undefined,
+      discountType,
+      discountValue: inv.discountValue != null ? num(inv.discountValue) : undefined,
+      discountPercent: inv.discountPercent != null ? num(inv.discountPercent) : undefined,
+      discountAmount: inv.discountAmount != null ? num(inv.discountAmount) : undefined,
+      discountReason: str(inv.discountReason) || undefined,
+      tax: num(inv.tax),
+      deliveryCharges: num(inv.deliveryCharges),
+      batchCodes: Array.from(orderBatchSet),
+      hasDeficit,
+      items,
+    };
+  });
+
+  // 2. Map batch usage from scoped Orders
+  const ordersByBatchDocId = new Map<
+    string,
+    { orderId: string; restaurantName: string; createdAt: string; itemTitle: string; quantity: number; orderStatus: string }[]
+  >();
+  const ordersByBatchCode = new Map<
+    string,
+    { orderId: string; restaurantName: string; createdAt: string; itemTitle: string; quantity: number; orderStatus: string }[]
+  >();
+  const scopedItemStats = new Map<
+    string,
+    {
+      qty: number;
+      acceptedQty: number;
+      pendingQty: number;
+      value: number;
+      batchCodes: Set<string>;
+      acceptedBatchCodes: Set<string>;
+      ckItemId?: string;
+      storeItemId?: string;
+    }
+  >();
+
+  const ACCEPTED_STATUSES = new Set(['accepted', 'shipped', 'delivered', 'received', 'completed']);
+
+  for (const ord of orders) {
+    const isAccepted = ACCEPTED_STATUSES.has(ord.orderStatus.toLowerCase());
+    const isPending = ord.orderStatus.toLowerCase() === 'pending';
+
+    for (const line of ord.items) {
+      const key = line.ckMappedItemId || line.title.toLowerCase();
+      const entry = scopedItemStats.get(key) ?? {
+        qty: 0,
+        acceptedQty: 0,
+        pendingQty: 0,
+        value: 0,
+        batchCodes: new Set<string>(),
+        acceptedBatchCodes: new Set<string>(),
+        ckItemId: line.ckMappedItemId,
+      };
+      entry.qty += line.quantity;
+      if (isAccepted) entry.acceptedQty += line.quantity;
+      if (isPending) entry.pendingQty += line.quantity;
+      entry.value += line.lineTotal;
+      line.batchCodes.forEach((c) => {
+        entry.batchCodes.add(c);
+        if (isAccepted) entry.acceptedBatchCodes.add(c);
+      });
+      scopedItemStats.set(key, entry);
+
+      for (const alloc of line.batchAllocations) {
+        const ref = {
+          orderId: ord.id,
+          restaurantName: ord.restaurantName,
+          createdAt: ord.createdAt,
+          itemTitle: line.title,
+          quantity: alloc.quantity || line.quantity,
+          orderStatus: ord.orderStatus,
+        };
+        if (alloc.batchId) {
+          const list = ordersByBatchDocId.get(alloc.batchId) ?? [];
+          list.push(ref);
+          ordersByBatchDocId.set(alloc.batchId, list);
+        }
+        if (alloc.batchCode) {
+          const list = ordersByBatchCode.get(alloc.batchCode) ?? [];
+          list.push(ref);
+          ordersByBatchCode.set(alloc.batchCode, list);
+        }
+      }
+    }
+  }
+
+  // 3. Parse Wastage & link to batch codes
+  const wastage: HounslowWastageRow[] = wastageDocs
+    .map((w) => {
+      const uId = str(w.userId);
+      const rName = restaurantById.get(uId)?.name ?? 'Restaurant';
+      const sourceItemId = str(w.sourceItemId) || undefined;
+      const itemName = str(w.itemName || w.sourceItemName, 'Unknown Item');
+      const storeItem = sourceItemId
+        ? storeItemById.get(sourceItemId)
+        : storeItemByTitle.get(itemName.trim().toLowerCase());
+      const ckId = str(storeItem?.ckMappedItemId);
+      const stat =
+        (ckId ? scopedItemStats.get(ckId) : undefined) ??
+        scopedItemStats.get(itemName.trim().toLowerCase());
+
+      return {
+        id: str(w.id),
+        date: str(w.date) || shortDate(str(w.createdAt)),
+        userId: uId,
+        restaurantName: rName,
+        itemName,
+        sourceItemId,
+        itemType: str(w.itemType, 'inventory'),
+        quantity: num(w.wastedQuantity),
+        unit: str(w.unit, 'kg'),
+        estimatedValue: num(w.estimatedValue),
+        reason: str(w.reason, 'Other'),
+        userName: str(w.userName, 'Staff'),
+        description: str(w.description),
+        imageUrl: str(w.imageUrl).startsWith('http') ? str(w.imageUrl) : undefined,
+        linkedBatchCodes: stat ? Array.from(stat.batchCodes) : [],
+      };
+    })
+    .sort((a, b) => b.date.localeCompare(a.date));
+
+  const wasteByBatchCode = new Map<string, HounslowWastageRow[]>();
+  for (const w of wastage) {
+    for (const code of w.linkedBatchCodes) {
+      const list = wasteByBatchCode.get(code) ?? [];
+      list.push(w);
+      wasteByBatchCode.set(code, list);
+    }
+  }
+
+  // 4. Unified Batches (Type 1: Production Batches + Type 2: Raw/GRN Batches)
+  const productionRecords: UnifiedBatchRecord[] = batchDocs.map((b) => {
+    const uid = str(b.id);
+    const batchCode = str(b.batchCode);
+    const batchId = str(b.batchId || uid);
+    const recipeName = str(b.recipeName, 'Production Batch');
+    const recipeId = str(b.recipeId) || undefined;
+    const recipe = recipeId ? recipeById.get(recipeId) : undefined;
+    const producedItemId = str(b.producedItemId || recipe?.producedItemId) || undefined;
+    const ckItem = producedItemId ? ckInvById.get(producedItemId) : undefined;
+
+    const rawIngredients = Array.isArray(b.ingredients)
+      ? (b.ingredients as Record<string, unknown>[])
+      : [];
+    const ingredientsUsed = rawIngredients.map((ing) => {
+      const grnAllocs = Array.isArray(ing.grnAllocations)
+        ? (ing.grnAllocations as Record<string, unknown>[])
+        : [];
+      const grnBatchNumbers = grnAllocs
+        .map((g) => str(g.grnNumber || g.grnLotId))
+        .filter(Boolean);
+      return {
+        itemId: str(ing.itemId),
+        itemName: str(ing.itemName, 'Ingredient'),
+        unitType: str(ing.unitType, 'kg'),
+        requiredQty: num(ing.requiredQty),
+        issuedQty: num(ing.issuedQty),
+        grnBatchNumbers,
+      };
+    });
+
+    const rawPacking = Array.isArray(b.packingResults)
+      ? (b.packingResults as Record<string, unknown>[])
+      : [];
+    const packingResults = rawPacking.map((p) => ({
+      packingTypeId: str(p.packingTypeId),
+      packingTypeName: str(p.packingTypeName || p.name, 'Pack'),
+      storefrontItemId: str(p.storefrontItemId) || undefined,
+      quantityPacked: num(p.quantityPacked),
+      quantityRemaining: num(p.quantityRemaining),
+      multiplier: num(p.multiplier),
+    }));
+
+    const isCancelled = str(b.status).toLowerCase() === 'cancelled';
+    const linkedOrders =
+      ordersByBatchDocId.get(uid) ??
+      (!isCancelled ? ordersByBatchCode.get(batchCode) : undefined) ??
+      [];
+    const linkedWaste = wasteByBatchCode.get(batchCode) ?? [];
+    const qtyAllocatedToHounslow = linkedOrders.reduce((s, o) => s + o.quantity, 0);
+
+    const nodes: TraceNode[] = [];
+    if (ingredientsUsed.length > 0) {
+      const grnSummary = ingredientsUsed
+        .flatMap((i) => i.grnBatchNumbers)
+        .filter((v, idx, arr) => arr.indexOf(v) === idx)
+        .slice(0, 4);
+      nodes.push({
+        id: `${uid}-ing`,
+        type: 'ingredient',
+        label: 'Raw Ingredients & GRN Lots',
+        detail: ingredientsUsed
+          .slice(0, 4)
+          .map((i) => {
+            const d = formatDisplayQty(i.issuedQty || i.requiredQty, i.unitType);
+            return `${i.itemName} (${d.qty} ${d.unit})`;
+          })
+          .join(', '),
+        date: shortDate(str(b.createdAt)),
+        quantity: `${ingredientsUsed.length} ingredients`,
+        location: 'Central Kitchen',
+        refCode: grnSummary.join(', ') || undefined,
+        status: 'ok',
+      });
+    }
+
+    nodes.push({
+      id: `${uid}-prod`,
+      type: 'production',
+      label: `CK Production Batch ${batchCode || batchId}`,
+      detail: `${recipeName} (${batchId})`,
+      date: shortDate(str(b.completedAt || b.createdAt)),
+      quantity: `${num(b.actualYield || b.plannedYield)} ${str(b.plannedYieldUnit, 'kg')}`,
+      location: 'Central Kitchen',
+      refCode: batchCode,
+      status: str(b.status) === 'completed' ? 'ok' : 'warning',
+    });
+
+    if (packingResults.length > 0) {
+      nodes.push({
+        id: `${uid}-pack`,
+        type: 'packing',
+        label: 'Packed Units',
+        detail: packingResults
+          .map((p) => `${p.packingTypeName}: ${p.quantityPacked} packed (${p.quantityRemaining} left)`)
+          .join(' · '),
+        date: shortDate(str(b.completedAt || b.createdAt)),
+        quantity: `${packingResults.reduce((s, p) => s + p.quantityPacked, 0)} packs`,
+        location: 'Central Kitchen',
+        status: 'ok',
+      });
+    }
+
+    linkedOrders.slice(0, 8).forEach((ord, idx) => {
+      nodes.push({
+        id: `${uid}-ord-${idx}`,
+        type: 'order',
+        label: `Allocated to ${ord.restaurantName}`,
+        detail: `${ord.orderId} · ${ord.itemTitle} × ${ord.quantity} (${ord.orderStatus})`,
+        date: shortDate(ord.createdAt),
+        quantity: `${ord.quantity} units`,
+        location: ord.restaurantName,
+        refCode: ord.orderId,
+        status: 'ok',
+      });
+    });
+
+    linkedWaste.slice(0, 4).forEach((w, idx) => {
+      nodes.push({
+        id: `${uid}-wst-${idx}`,
+        type: 'wastage',
+        label: `Wastage at ${w.restaurantName}`,
+        detail: `${w.itemName} · ${w.reason} (${w.userName})`,
+        date: w.date,
+        quantity: `${w.quantity} ${w.unit}`,
+        location: w.restaurantName,
+        refCode: w.id,
+        status: 'warning',
+      });
+    });
+
+    const unitCost = num(ckItem?.topLevelCostPrice || ckItem?.actualPriceBase);
+
+    return {
+      uid,
+      batchType: 'production',
+      batchCode: batchCode || batchId,
+      batchId,
+      itemName: recipeName,
+      itemId: producedItemId,
+      recipeId,
+      category: str(b.category, 'Central Kitchen'),
+      supplierOrStation: 'Central Kitchen Production',
+      date: shortDate(str(b.createdAt)),
+      completedAt: str(b.completedAt) || undefined,
+      expiryDate: str(b.expiryDate) || undefined,
+      unit: str(b.plannedYieldUnit, 'kg'),
+      qtyInitial: num(b.actualYield || b.plannedYield),
+      qtyRemaining: num(b.remainingYield),
+      qtyAllocatedToHounslow,
+      unitCost,
+      status: str(b.status, 'completed'),
+      hounslowOrders: linkedOrders,
+      hounslowWaste: linkedWaste.map((w) => ({
+        id: w.id,
+        date: w.date,
+        restaurantName: w.restaurantName,
+        itemName: w.itemName,
+        quantity: w.quantity,
+        unit: w.unit,
+        estimatedValue: w.estimatedValue,
+        reason: w.reason,
+      })),
+      ingredientsUsed,
+      packingResults,
+      nodes,
+    };
+  });
+
+  const rawGrnRecords: UnifiedBatchRecord[] = stockInDocs.map((si) => {
+    const uid = str(si.id);
+    const batchCode = str(si.batchCode || si.invoiceNumber || uid.slice(0, 8)).trim();
+    const invoiceNumber = str(si.invoiceNumber, 'GRN');
+    const itemId = str(si.itemId);
+    const ckItem = ckInvById.get(itemId);
+    const baseUnitType = str(si.baseUnitType || ckItem?.baseUnitType, 'kg');
+    const disp = formatDisplayQty(num(si.quantityBase), baseUnitType);
+    const linkedOrders =
+      ordersByBatchDocId.get(uid) ?? ordersByBatchCode.get(batchCode) ?? [];
+
+    const usedInBatches = productionRecords.filter((pb) =>
+      pb.ingredientsUsed.some((ing) => ing.itemId === itemId)
+    );
+
+    const nodes: TraceNode[] = [
+      {
+        id: `${uid}-grn`,
+        type: 'ingredient',
+        label: `Raw / GRN Intake (${batchCode})`,
+        detail: `${str(si.itemName, 'Raw Material')} · Supplier: ${str(si.supplier, 'Supplier')} · Inv ${invoiceNumber}`,
+        date: str(si.deliveryDate) || shortDate(str(si.createdAt)),
+        quantity: `${num(si.quantityRaw) || disp.qty} ${str(si.unitLevelRaw || disp.unit)}`,
+        location: 'Central Kitchen Goods In',
+        refCode: batchCode,
+        status: 'ok',
+      },
+    ];
+
+    usedInBatches.slice(0, 5).forEach((pb, idx) => {
+      nodes.push({
+        id: `${uid}-used-${idx}`,
+        type: 'production',
+        label: `Used in CK Batch ${pb.batchCode}`,
+        detail: `${pb.itemName} (${pb.batchId})`,
+        date: pb.date,
+        quantity: `${pb.qtyInitial} ${pb.unit}`,
+        location: 'Central Kitchen',
+        refCode: pb.batchCode,
+        status: 'ok',
+      });
+    });
+
+    linkedOrders.slice(0, 5).forEach((ord, idx) => {
+      nodes.push({
+        id: `${uid}-ord-${idx}`,
+        type: 'order',
+        label: `Allocated to ${ord.restaurantName}`,
+        detail: `${ord.orderId} · ${ord.itemTitle} × ${ord.quantity}`,
+        date: shortDate(ord.createdAt),
+        quantity: `${ord.quantity} units`,
+        location: ord.restaurantName,
+        refCode: ord.orderId,
+        status: 'ok',
+      });
+    });
+
+    return {
+      uid,
+      batchType: 'raw_grn',
+      batchCode,
+      batchId: invoiceNumber ? `GRN-${invoiceNumber}` : `GRN-${uid.slice(0, 6).toUpperCase()}`,
+      itemName: str(si.itemName || ckItem?.name, 'Raw Material'),
+      itemId,
+      category: 'Raw / GRN Intake',
+      supplierOrStation: str(si.supplier, 'Approved Supplier'),
+      date: str(si.deliveryDate) || shortDate(str(si.createdAt)),
+      expiryDate: str(si.expiryDate) || undefined,
+      unit: disp.unit,
+      qtyInitial: disp.qty,
+      qtyRemaining: ckItem ? formatDisplayQty(num(ckItem.stockBase), baseUnitType).qty : disp.qty,
+      qtyAllocatedToHounslow: linkedOrders.reduce((s, o) => s + o.quantity, 0),
+      unitCost: num(si.pricePaid),
+      status: 'received',
+      hounslowOrders: linkedOrders,
+      hounslowWaste: [],
+      ingredientsUsed: [],
+      packingResults: [],
+      nodes,
+    };
+  });
+
+  const batches: UnifiedBatchRecord[] = [...productionRecords, ...rawGrnRecords].sort((a, b) => {
+    const aLinked = a.hounslowOrders.length > 0 ? 1 : 0;
+    const bLinked = b.hounslowOrders.length > 0 ? 1 : 0;
+    if (aLinked !== bLinked) return bLinked - aLinked;
+    return b.date.localeCompare(a.date);
+  });
+
+  // 5. Inventory
+  const seenInvKeys = new Set<string>();
+  const inventory: HounslowInventoryRow[] = [];
+
+  for (const s of storeItemDocs) {
+    const ckId = str(s.ckMappedItemId) || undefined;
+    const title = str(s.title).trim();
+    const stat =
+      (ckId ? scopedItemStats.get(ckId) : undefined) ??
+      scopedItemStats.get(title.toLowerCase());
+
+    if (!ckId && !stat) continue;
+
+    const ckItem = ckId ? ckInvById.get(ckId) : undefined;
+    const availableQuantity = num(s.availableQuantity);
+    const soldQuantity = num(s.soldQuantity);
+    const sellingPrice = num(s.price || ckItem?.topLevelSellingPrice);
+    const costPerUnit = num(ckItem?.topLevelCostPrice) || Number((sellingPrice * 0.68).toFixed(2));
+    const ckStockBase = num(ckItem?.stockBase);
+    const baseUnitType = str(ckItem?.baseUnitType, 'kg');
+    const unitLabel = str(s.units, 'Units');
+    const hierarchy: HierarchyStep[] = Array.isArray(ckItem?.hierarchy)
+      ? (ckItem!.hierarchy as Record<string, unknown>[]).map((h) => ({
+          label: str(h.label, 'Pack'),
+          multiplier: num(h.multiplier, 1),
+          baseUnit: str(h.baseUnit) || undefined,
+        }))
+      : [];
+    const packMultiplierBase = inferPackMultiplierBase(title, unitLabel, baseUnitType, hierarchy);
+
+    const activeProdBatches = ckId
+      ? productionRecords.filter((b) => b.itemId === ckId && b.batchCode)
+      : [];
+    const activeRawBatches = ckId
+      ? rawGrnRecords.filter((b) => b.itemId === ckId && b.batchCode)
+      : [];
+
+    const batchCodeSet = new Set<string>();
+    stat?.batchCodes.forEach((c) => batchCodeSet.add(c));
+    activeProdBatches.slice(0, 5).forEach((b) => batchCodeSet.add(b.batchCode));
+    activeRawBatches.slice(0, 3).forEach((b) => batchCodeSet.add(b.batchCode));
+
+    const latestExpiry =
+      activeProdBatches.find((b) => b.expiryDate)?.expiryDate ??
+      activeRawBatches.find((b) => b.expiryDate)?.expiryDate ??
+      '—';
+
+    let status: HounslowInventoryRow['status'] = 'healthy';
+    if (availableQuantity < 0 || ckStockBase < 0) status = 'deficit';
+    else if (availableQuantity <= 5) status = 'low';
+
+    const rowKey = str(s.id);
+    seenInvKeys.add(title.toLowerCase());
+    inventory.push({
+      id: rowKey,
+      sku: str(ckItem?.itemCode, `SF-${rowKey.slice(0, 6).toUpperCase()}`),
+      name: title || str(ckItem?.name, 'Item'),
+      brand: str(s.brand, 'Madras Flavours'),
+      vendor: str(s.vendor, 'Madras Flavours'),
+      category: categoryNameById.get(str(s.categoryId)) ?? 'General',
+      categoryId: str(s.categoryId) || undefined,
+      isActive: s.isActive !== false,
+      ckItemId: ckId,
+      storefrontItemId: rowKey,
+      availableQuantity,
+      soldQuantity,
+      acceptedOrderQty: stat?.acceptedQty ?? 0,
+      pendingOrderQty: stat?.pendingQty ?? 0,
+      ckStockBase,
+      baseUnitType,
+      unit: unitLabel,
+      packMultiplierBase,
+      hierarchy,
+      costPerUnit,
+      sellingPrice,
+      totalValue: Number((Math.max(availableQuantity, 0) * costPerUnit).toFixed(2)),
+      orderedByHounslowQty: stat?.qty ?? 0,
+      orderedByHounslowValue: Number((stat?.value ?? 0).toFixed(2)),
+      expiryDate: latestExpiry,
+      batchCodes: Array.from(batchCodeSet),
+      acceptedBatchCodes: stat ? Array.from(stat.acceptedBatchCodes) : [],
+      productionBatchCount: activeProdBatches.length,
+      rawBatchCount: activeRawBatches.length,
+      status,
+    });
+  }
+
+  for (const [k, stat] of scopedItemStats.entries()) {
+    if (seenInvKeys.has(k)) continue;
+    const ckItem = stat.ckItemId ? ckInvById.get(stat.ckItemId) : undefined;
+    if (ckItem && seenInvKeys.has(str(ckItem.name).trim().toLowerCase())) continue;
+    const matchingLine = orders.flatMap((o) => o.items).find((l) => (l.ckMappedItemId || l.title.toLowerCase()) === k);
+    if (!matchingLine) continue;
+    if (seenInvKeys.has(matchingLine.title.toLowerCase())) continue;
+    seenInvKeys.add(matchingLine.title.toLowerCase());
+
+    const sellingPrice = matchingLine.price;
+    const costPerUnit = num(ckItem?.topLevelCostPrice) || Number((sellingPrice * 0.68).toFixed(2));
+    const baseUnitType = str(ckItem?.baseUnitType, 'kg');
+    const packMultiplierBase = inferPackMultiplierBase(matchingLine.title, matchingLine.units, baseUnitType);
+    inventory.push({
+      id: stat.ckItemId ?? `ord-${k.slice(0, 8)}`,
+      sku: str(ckItem?.itemCode, 'ORD-ITEM'),
+      name: matchingLine.title,
+      brand: matchingLine.brand || 'Madras Flavours',
+      vendor: 'Madras Flavours',
+      category: 'Ordered Items',
+      isActive: true,
+      ckItemId: stat.ckItemId,
+      availableQuantity: ckItem ? formatDisplayQty(num(ckItem.stockBase), baseUnitType).qty : 0,
+      soldQuantity: stat.qty,
+      acceptedOrderQty: stat.acceptedQty,
+      pendingOrderQty: stat.pendingQty,
+      ckStockBase: num(ckItem?.stockBase),
+      baseUnitType,
+      unit: matchingLine.units,
+      packMultiplierBase,
+      hierarchy: [],
+      costPerUnit,
+      sellingPrice,
+      totalValue: 0,
+      orderedByHounslowQty: stat.qty,
+      orderedByHounslowValue: Number(stat.value.toFixed(2)),
+      expiryDate: '—',
+      batchCodes: Array.from(stat.batchCodes),
+      acceptedBatchCodes: Array.from(stat.acceptedBatchCodes),
+      productionBatchCount: 0,
+      rawBatchCount: 0,
+      status: Array.from(stat.batchCodes).some((c) => c.startsWith('DEFICIT-')) ? 'deficit' : 'healthy',
+    });
+  }
+
+  inventory.sort((a, b) => b.orderedByHounslowValue - a.orderedByHounslowValue);
+
+  // 6. Recipe Costing
+  const recipes: HounslowRecipeCostRow[] = recipeDocs.map((r) => {
+    const id = str(r.id);
+    const producedItemId = str(r.producedItemId);
+    const ckItem = producedItemId ? ckInvById.get(producedItemId) : undefined;
+    const storeItem = producedItemId ? storeItemByCkId.get(producedItemId) : undefined;
+    const yieldQty = num(r.yieldQty, 1) || 1;
+    const yieldUnit = str(r.yieldUnit, 'kg');
+
+    const rawIngredients = Array.isArray(r.ingredients)
+      ? (r.ingredients as Record<string, unknown>[])
+      : [];
+
+    const components = rawIngredients.map((ing) => {
+      const itemId = str(ing.itemId);
+      const ingInv = ckInvById.get(itemId);
+      const qtyBase = num(ing.quantityBase || ing.requiredQty);
+      const baseUnitType = str(ing.baseUnitType || ingInv?.baseUnitType, 'kg');
+      const disp = formatDisplayQty(qtyBase, baseUnitType);
+      const actualPriceBase = num(ingInv?.actualPriceBase);
+      const topLevelCost = num(ingInv?.topLevelCostPrice);
+      const portionCost =
+        actualPriceBase > 0
+          ? Number((qtyBase * actualPriceBase).toFixed(2))
+          : Number((disp.qty * topLevelCost).toFixed(2));
+      const grnCodes = (stockInByItemId.get(itemId) ?? [])
+        .map((s) => str(s.batchCode || s.invoiceNumber))
+        .filter(Boolean)
+        .slice(0, 3);
+
+      return {
+        itemId,
+        ingredient: str(ing.itemName || ingInv?.name, 'Ingredient'),
+        quantityBase: qtyBase,
+        unit: disp.unit,
+        costPerDisplayUnit: topLevelCost || Number((actualPriceBase * 1000).toFixed(2)),
+        portionCost,
+        availableStockBase: num(ingInv?.stockBase),
+        grnBatchCodes: grnCodes,
+      };
+    });
+
+    const ingredientCostTotal = Number(
+      components.reduce((s, c) => s + c.portionCost, 0).toFixed(2)
+    );
+
+    const packingTypes = Array.isArray(r.packingTypes)
+      ? (r.packingTypes as Record<string, unknown>[])
+      : [];
+    const firstPack = packingTypes[0];
+    const packMultiplier = num(firstPack?.totalBaseMultiplier, 1000);
+    const packUnitQty = packMultiplier / 1000 || 1;
+
+    const costPerKg = Number((ingredientCostTotal / yieldQty).toFixed(2));
+    const costPerUnit =
+      num(ckItem?.topLevelCostPrice) > 0
+        ? num(ckItem?.topLevelCostPrice)
+        : Number((costPerKg * packUnitQty).toFixed(2));
+
+    const sellingPrice =
+      num(storeItem?.price) ||
+      num(ckItem?.topLevelSellingPrice) ||
+      Number((costPerUnit * 1.45).toFixed(2));
+
+    const grossProfitPerUnit = Number((sellingPrice - costPerUnit).toFixed(2));
+    const grossMarginPct =
+      sellingPrice > 0 ? Number(((grossProfitPerUnit / sellingPrice) * 100).toFixed(1)) : 0;
+    const foodCostPct =
+      sellingPrice > 0 ? Number(((costPerUnit / sellingPrice) * 100).toFixed(1)) : 0;
+
+    const stat = producedItemId ? scopedItemStats.get(producedItemId) : undefined;
+    const hounslowSoldQty = stat?.qty ?? 0;
+    const hounslowTotalSales = Number((stat?.value ?? 0).toFixed(2));
+    const hounslowTotalCost = Number((hounslowSoldQty * costPerUnit).toFixed(2));
+
+    const matchingBatches = productionRecords.filter((b) => b.recipeId === id);
+
+    return {
+      id,
+      recipeCode: str(r.recipeCode, 'REC'),
+      menuItem: str(r.name, 'Recipe'),
+      category: str(r.category, 'Central Kitchen'),
+      yieldQty,
+      yieldUnit,
+      sellingPrice,
+      ingredientCostTotal,
+      costPerUnit,
+      grossProfitPerUnit,
+      grossMarginPct,
+      foodCostPct,
+      hounslowSoldQty,
+      hounslowTotalSales,
+      hounslowTotalCost,
+      batchCodes: matchingBatches.map((b) => b.batchCode).filter(Boolean).slice(0, 6),
+      latestBatchId: matchingBatches[0]?.batchId,
+      isActive: r.isActive !== false,
+      components,
+    };
+  });
+
+  recipes.sort((a, b) => b.hounslowTotalSales - a.hounslowTotalSales);
+
+  // 7. Product Journeys
+  const journeys: HounslowProductJourney[] = [];
+  for (const ord of orders.slice(0, 45)) {
+    for (const line of ord.items) {
+      if (line.batchAllocations.length === 0 && line.batchCodes.length === 0 && !line.ckMappedItemId) {
+        continue;
+      }
+
+      const steps: JourneyStep[] = [];
+      let stepNum = 1;
+      const typesUsed = new Set<'production' | 'raw_grn' | 'deficit'>();
+      let estimatedUnitCost = 0;
+
+      const primaryAlloc = line.batchAllocations[0];
+      const prodBatch = primaryAlloc?.batchId
+        ? productionRecords.find((b) => b.uid === primaryAlloc.batchId)
+        : line.batchCodes[0]
+          ? productionRecords.find((b) => b.batchCode === line.batchCodes[0])
+          : undefined;
+      const rawBatch = primaryAlloc?.batchId
+        ? rawGrnRecords.find((b) => b.uid === primaryAlloc.batchId)
+        : line.batchCodes[0]
+          ? rawGrnRecords.find((b) => b.batchCode === line.batchCodes[0])
+          : undefined;
+
+      if (prodBatch) {
+        typesUsed.add('production');
+        estimatedUnitCost = prodBatch.unitCost;
+        const grnRefs = prodBatch.ingredientsUsed
+          .flatMap((i) => i.grnBatchNumbers)
+          .filter((v, i, a) => a.indexOf(v) === i);
+        if (grnRefs.length > 0) typesUsed.add('raw_grn');
+
+        steps.push({
+          step: stepNum++,
+          type: 'ingredient',
+          title: 'Raw Ingredients & GRN Lots Sourced',
+          description:
+            prodBatch.ingredientsUsed
+              .slice(0, 4)
+              .map((i) => i.itemName)
+              .join(', ') || 'Raw ingredients issued from Central Kitchen inventory',
+          date: prodBatch.date,
+          location: 'Central Kitchen Goods In',
+          reference: grnRefs.slice(0, 3).join(', ') || 'CK-INVENTORY',
+          quantity: `${prodBatch.ingredientsUsed.length} ingredients`,
+          status: 'completed',
+        });
+
+        steps.push({
+          step: stepNum++,
+          type: 'production',
+          title: `CK Production Batch ${prodBatch.batchCode}`,
+          description: `${prodBatch.itemName} (${prodBatch.batchId}) · Status: ${prodBatch.status}`,
+          date: prodBatch.completedAt ? shortDate(prodBatch.completedAt) : prodBatch.date,
+          location: 'Central Kitchen',
+          reference: prodBatch.batchCode,
+          quantity: `${prodBatch.qtyInitial} ${prodBatch.unit}`,
+          cost: prodBatch.unitCost > 0 ? `£${prodBatch.unitCost.toFixed(2)}/unit` : undefined,
+          status: 'completed',
+        });
+
+        if (prodBatch.packingResults.length > 0) {
+          const pack =
+            prodBatch.packingResults.find((p) => p.packingTypeId === line.ckMappedPackingTypeId) ??
+            prodBatch.packingResults[0];
+          steps.push({
+            step: stepNum++,
+            type: 'packing',
+            title: `Packed (${pack.packingTypeName})`,
+            description: `${pack.quantityPacked} packs created · ${pack.quantityRemaining} packs remaining in batch ${prodBatch.batchCode}`,
+            date: prodBatch.completedAt ? shortDate(prodBatch.completedAt) : prodBatch.date,
+            location: 'Central Kitchen Packing',
+            reference: pack.packingTypeId,
+            quantity: `${pack.quantityPacked} packs`,
+            status: 'completed',
+          });
+        }
+      } else if (rawBatch) {
+        typesUsed.add('raw_grn');
+        estimatedUnitCost = rawBatch.unitCost;
+        steps.push({
+          step: stepNum++,
+          type: 'ingredient',
+          title: `Raw / GRN Batch ${rawBatch.batchCode}`,
+          description: `Received from ${rawBatch.supplierOrStation} (${rawBatch.batchId})`,
+          date: rawBatch.date,
+          location: 'Central Kitchen Goods In',
+          reference: rawBatch.batchCode,
+          quantity: `${rawBatch.qtyInitial} ${rawBatch.unit}`,
+          cost: rawBatch.unitCost > 0 ? `£${rawBatch.unitCost.toFixed(2)}` : undefined,
+          status: 'completed',
+        });
+      } else if (line.batchCodes.some((c) => c.startsWith('DEFICIT-'))) {
+        typesUsed.add('deficit');
+        steps.push({
+          step: stepNum++,
+          type: 'production',
+          title: 'Stock Deficit Allocation',
+          description: `No positive completed batch stock available at allocation time (${line.batchCodes.join(', ')})`,
+          date: shortDate(ord.createdAt),
+          location: 'Central Kitchen',
+          reference: line.batchCodes.join(', '),
+          quantity: `${line.quantity} ${line.units}`,
+          status: 'warning',
+        });
+      }
+
+      steps.push({
+        step: stepNum++,
+        type: 'order',
+        title: `${ord.restaurantName} Order ${ord.id}`,
+        description: `${line.title} × ${line.quantity} ${line.units} · Status: ${ord.orderStatus}`,
+        date: shortDate(ord.createdAt),
+        location: ord.restaurantName,
+        reference: ord.id,
+        quantity: `${line.quantity} ${line.units}`,
+        cost: `£${line.lineTotal.toFixed(2)}`,
+        status: 'completed',
+      });
+
+      const matchingWaste = wastage.find(
+        (w) =>
+          w.userId === ord.userId &&
+          (w.itemName.toLowerCase().includes(line.title.toLowerCase().split(' ')[0]) ||
+            (line.ckMappedItemId && w.linkedBatchCodes.some((c) => line.batchCodes.includes(c))))
+      );
+      if (matchingWaste) {
+        steps.push({
+          step: stepNum++,
+          type: 'wastage',
+          title: `Wastage (${matchingWaste.reason})`,
+          description: `${matchingWaste.itemName} · ${matchingWaste.quantity} ${matchingWaste.unit} logged by ${matchingWaste.userName}`,
+          date: matchingWaste.date,
+          location: matchingWaste.restaurantName,
+          reference: matchingWaste.id,
+          quantity: `${matchingWaste.quantity} ${matchingWaste.unit}`,
+          cost: `£${matchingWaste.estimatedValue.toFixed(2)}`,
+          status: 'warning',
+        });
+      }
+
+      journeys.push({
+        journeyId: `${ord.id}-${line.title}-${journeys.length}`,
+        orderId: ord.id,
+        menuItem: line.title,
+        restaurant: ord.restaurantName,
+        orderDate: ord.createdAt,
+        orderStatus: ord.orderStatus,
+        quantity: line.quantity,
+        units: line.units,
+        sellingPrice: line.price,
+        lineTotal: line.lineTotal,
+        ingredientCost: Number((estimatedUnitCost * line.quantity).toFixed(2)),
+        batchCodes: line.batchCodes,
+        batchTypes: Array.from(typesUsed),
+        steps,
+      });
+    }
+  }
+
+  // 8. Dispatches
+  const dispatches: HounslowDispatchRow[] = dispatchDocs.map((d) => {
+    const dest = d.destination as Record<string, unknown> | undefined;
+    const rawItems = Array.isArray(d.items) ? (d.items as Record<string, unknown>[]) : [];
+    return {
+      id: str(d.id),
+      dispatchCode: str(d.dispatchCode, str(d.id)),
+      destination: str(dest?.name || d.destination, 'Central Kitchen Dispatch'),
+      status: str(d.status, 'pending'),
+      createdAt: str(d.createdAt),
+      dispatchedAt: str(d.dispatchedAt) || undefined,
+      deliveredAt: str(d.deliveredAt) || undefined,
+      driverName: str(d.driverName) || undefined,
+      vehicleNumber: str(d.vehicleNumber) || undefined,
+      temperatureAtDispatch: str(d.temperatureAtDispatch) || undefined,
+      items: rawItems.map((it) => ({
+        batchId: str(it.batchId),
+        batchCode: str(it.batchCode),
+        productName: str(it.productName, 'Item'),
+        quantityDispatched: num(it.quantityDispatched),
+        unit: str(it.unit, 'kg'),
+        expiryDate: str(it.expiryDate) || undefined,
+        category: str(it.category) || undefined,
+      })),
+    };
+  });
+
+  // 9. Per-Restaurant Comparison
+  const compMap = new Map<string, RestaurantComparisonRow>();
+  for (const ord of orders) {
+    const row = compMap.get(ord.userId) ?? {
+      id: ord.userId,
+      name: ord.restaurantName,
+      ordersCount: 0,
+      totalSales: 0,
+      paidAmount: 0,
+      pendingAmount: 0,
+      wastageCount: 0,
+      wastageValue: 0,
+      trackedLines: 0,
+      deficitLines: 0,
+    };
+    row.ordersCount += 1;
+    row.totalSales = Number((row.totalSales + ord.totalPrice).toFixed(2));
+    if (ord.isBillPaid) row.paidAmount = Number((row.paidAmount + ord.totalPrice).toFixed(2));
+    else row.pendingAmount = Number((row.pendingAmount + ord.totalPrice).toFixed(2));
+    row.trackedLines += ord.items.filter((l) => l.batchCodes.length > 0).length;
+    row.deficitLines += ord.items.filter((l) =>
+      l.batchCodes.some((c) => c.startsWith('DEFICIT-'))
+    ).length;
+    compMap.set(ord.userId, row);
+  }
+  for (const w of wastage) {
+    const row = compMap.get(w.userId) ?? {
+      id: w.userId,
+      name: w.restaurantName,
+      ordersCount: 0,
+      totalSales: 0,
+      paidAmount: 0,
+      pendingAmount: 0,
+      wastageCount: 0,
+      wastageValue: 0,
+      trackedLines: 0,
+      deficitLines: 0,
+    };
+    row.wastageCount += 1;
+    row.wastageValue = Number((row.wastageValue + w.estimatedValue).toFixed(2));
+    compMap.set(w.userId, row);
+  }
+  const restaurantComparison = Array.from(compMap.values()).sort(
+    (a, b) => b.totalSales - a.totalSales
+  );
+
+  // 10. Summary, Alerts, Activity & Trend
+  const totalOrderValue = Number(orders.reduce((s, o) => s + o.totalPrice, 0).toFixed(2));
+  const paidOrderValue = Number(
+    orders.filter((o) => o.isBillPaid).reduce((s, o) => s + o.totalPrice, 0).toFixed(2)
+  );
+  const totalWastageValue = Number(wastage.reduce((s, w) => s + w.estimatedValue, 0).toFixed(2));
+
+  const allOrderLines = orders.flatMap((o) => o.items);
+  const trackedLineItemsCount = allOrderLines.filter((l) => l.batchCodes.length > 0).length;
+  const deficitLineItemsCount = allOrderLines.filter((l) =>
+    l.batchCodes.some((c) => c.startsWith('DEFICIT-'))
+  ).length;
+
+  const avgRecipeFoodCostPct =
+    recipes.length > 0
+      ? Number((recipes.reduce((s, r) => s + r.foodCostPct, 0) / recipes.length).toFixed(1))
+      : 0;
+
+  const trendByDate = new Map<string, { orders: number; sales: number }>();
+  for (const ord of orders) {
+    const d = shortDate(ord.createdAt);
+    const cur = trendByDate.get(d) ?? { orders: 0, sales: 0 };
+    cur.orders += 1;
+    cur.sales += ord.totalPrice;
+    trendByDate.set(d, cur);
+  }
+  const orderTrend: HounslowOrderTrendPoint[] = Array.from(trendByDate.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .slice(-14)
+    .map(([date, val]) => {
+      const estRatio = avgRecipeFoodCostPct > 0 ? avgRecipeFoodCostPct / 100 : 0.31;
+      const estimatedCost = Number((val.sales * estRatio).toFixed(2));
+      return {
+        date: date.slice(5),
+        orders: val.orders,
+        sales: Number(val.sales.toFixed(2)),
+        estimatedCost,
+        foodCostPct: Number((estRatio * 100).toFixed(1)),
+      };
+    });
+
+  const alerts: HounslowAlert[] = [];
+  for (const inv of inventory.filter((i) => i.status === 'deficit').slice(0, 5)) {
+    alerts.push({
+      id: `alt-def-${inv.id}`,
+      severity: 'critical',
+      type: 'deficit',
+      title: `${inv.name} stock deficit`,
+      detail: `Available: ${inv.availableQuantity} ${inv.unit} · Ordered: ${inv.orderedByHounslowQty}`,
+      refCode: inv.batchCodes[0] || inv.sku,
+    });
+  }
+  for (const w of wastage.slice(0, 4)) {
+    alerts.push({
+      id: `alt-wst-${w.id}`,
+      severity: 'warning',
+      type: 'wastage',
+      title: `Wastage (${w.restaurantName}): ${w.itemName}`,
+      detail: `${w.quantity} ${w.unit} (£${w.estimatedValue.toFixed(2)}) · ${w.reason} · ${w.date}`,
+      refCode: w.linkedBatchCodes[0],
+    });
+  }
+
+  const activityFeed: HounslowActivityEvent[] = [
+    ...orders.slice(0, 6).map((o) => ({
+      id: `act-ord-${o.id}`,
+      type: (o.hasDeficit ? 'deficit' : 'order') as HounslowActivityEvent['type'],
+      title: `${o.restaurantName} · ${o.id}`,
+      detail: `${o.items.length} items · £${o.totalPrice.toFixed(2)} (${o.orderStatus})`,
+      sub: o.batchCodes.length > 0 ? `Batches: ${o.batchCodes.slice(0, 4).join(', ')}` : 'Unmapped items only',
+      time: shortDate(o.createdAt),
+      batchCodes: o.batchCodes,
+    })),
+    ...productionRecords.slice(0, 4).map((b) => ({
+      id: `act-prod-${b.uid}`,
+      type: 'production' as const,
+      title: `CK Batch ${b.batchCode} (${b.status})`,
+      detail: `${b.itemName} · ${b.qtyInitial} ${b.unit}`,
+      sub: `${b.batchId} · ${b.hounslowOrders.length} orders linked`,
+      time: b.date,
+      batchCodes: [b.batchCode],
+    })),
+    ...wastage.slice(0, 3).map((w) => ({
+      id: `act-wst-${w.id}`,
+      type: 'wastage' as const,
+      title: `Wastage (${w.restaurantName}): ${w.itemName}`,
+      detail: `${w.quantity} ${w.unit} · £${w.estimatedValue.toFixed(2)}`,
+      sub: `${w.reason} · ${w.userName}`,
+      time: w.date,
+      batchCodes: w.linkedBatchCodes,
+    })),
+  ].sort((a, b) => b.time.localeCompare(a.time));
+
+  const snapshot: HounslowTrackingSnapshot = {
+    restaurant,
+    selectedRestaurantId: scopeKey,
+    restaurants,
+    restaurantComparison,
+    ckInventoryCatalog,
+    storeCategories: categoryDocs
+      .map((c) => ({ id: str(c.id), name: str(c.category || c.name, 'General') }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    fetchedAt: new Date().toISOString(),
+    summary: {
+      restaurantId: scopeKey,
+      restaurantName: restaurant.name,
+      totalOrders: orders.length,
+      totalOrderValue,
+      paidOrderValue,
+      pendingOrderValue: Number((totalOrderValue - paidOrderValue).toFixed(2)),
+      totalWastageCount: wastage.length,
+      totalWastageValue,
+      estimatedFoodCostPct: avgRecipeFoodCostPct,
+      productionBatchCount: productionRecords.length,
+      rawGrnBatchCount: rawGrnRecords.length,
+      trackedLineItemsCount,
+      deficitLineItemsCount,
+      trackedInventoryItems: inventory.length,
+      deficitInventoryItems: inventory.filter((i) => i.status === 'deficit').length,
+      activeRecipesCount: recipes.filter((r) => r.isActive).length,
+      avgRecipeFoodCostPct,
+    },
+    orders,
+    batches,
+    inventory,
+    recipes,
+    journeys,
+    wastage,
+    dispatches,
+    activityFeed,
+    alerts,
+    orderTrend,
+  };
+
+  snapshotCache.set(scopeKey, {
+    data: snapshot,
+    expiresAt: Date.now() + CACHE_TTL_MS,
+  });
+
+  return snapshot;
+}
+
+export async function getHounslowTrackingSnapshot(
+  forceRefresh = false
+): Promise<HounslowTrackingSnapshot> {
+  return getTrackingSnapshot(HOUNSLOW_USER_ID, forceRefresh);
+}

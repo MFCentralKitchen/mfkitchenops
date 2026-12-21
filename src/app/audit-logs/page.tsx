@@ -126,7 +126,7 @@ export default function AuditLogsPage() {
       <div className="card mb-5 flex flex-wrap gap-3 items-center">
         <div className="relative flex-1 min-w-[180px]">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--muted-foreground)' }} />
-          <input className="input-field pl-8" placeholder="Search user, action or details..." value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input className="input-field pl-9" placeholder="Search user, action or details..." value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
         <select className="input-field" style={{ width: 160 }} value={moduleFilter} onChange={(e) => setModuleFilter(e.target.value)}>
           {modules.map(m => <option key={m}>{m}</option>)}

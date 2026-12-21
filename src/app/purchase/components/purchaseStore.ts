@@ -1,6 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { collection, doc, onSnapshot, orderBy, query, setDoc, writeBatch } from 'firebase/firestore';
+import { db } from '@/lib/firebase';
+import { Collections } from '@/lib/collections';
 
 export type PurchaseSource = 'Central Kitchen' | 'KTC Wholesale' | 'Spice Route Foods' | 'Fresh Fields Produce' | 'Dairy Direct UK' | 'Local Cash & Carry';
 
@@ -130,12 +133,20 @@ function readState(): PurchaseState {
   }
 }
 
-function writeState(state: PurchaseState) {
+function saveLocalCache(state: PurchaseState) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    window.dispatchEvent(new Event(EVENT_NAME));
   } catch {
     // storage unavailable
+  }
+}
+
+function writeState(state: PurchaseState) {
+  saveLocalCache(state);
+  try {
+    window.dispatchEvent(new Event(EVENT_NAME));
+  } catch {
+    // window unavailable
   }
 }
 
@@ -155,14 +166,63 @@ export function usePurchaseStore() {
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
-    const sync = () => setState(readState());
-    sync();
+    const syncLocal = () => setState(readState());
+    syncLocal();
     setHydrated(true);
-    window.addEventListener(EVENT_NAME, sync);
-    window.addEventListener('storage', sync);
+    window.addEventListener(EVENT_NAME, syncLocal);
+    window.addEventListener('storage', syncLocal);
+
+    const unsubOrders = onSnapshot(
+      query(collection(db, Collections.PURCHASE_ORDERS), orderBy('createdAt', 'desc')),
+      (snap) => {
+        const orders = snap.docs.map((d) => ({ ...(d.data() as PurchaseOrder), id: d.id }));
+        setState((prev) => {
+          const next = { ...prev, orders };
+          saveLocalCache(next);
+          return next;
+        });
+      },
+      (err) => {
+        console.warn('Firestore purchaseOrders listener fallback to local cache:', err.message);
+      }
+    );
+
+    const unsubQuick = onSnapshot(
+      query(collection(db, Collections.QUICK_PURCHASES), orderBy('createdAt', 'desc')),
+      (snap) => {
+        const quickPurchases = snap.docs.map((d) => ({ ...(d.data() as QuickPurchase), id: d.id }));
+        setState((prev) => {
+          const next = { ...prev, quickPurchases };
+          saveLocalCache(next);
+          return next;
+        });
+      },
+      (err) => {
+        console.warn('Firestore quickPurchases listener fallback to local cache:', err.message);
+      }
+    );
+
+    const unsubReceipts = onSnapshot(
+      query(collection(db, Collections.STOCK_RECEIPTS), orderBy('receivedAt', 'desc')),
+      (snap) => {
+        const receipts = snap.docs.map((d) => ({ ...(d.data() as StockReceipt), id: d.id }));
+        setState((prev) => {
+          const next = { ...prev, receipts };
+          saveLocalCache(next);
+          return next;
+        });
+      },
+      (err) => {
+        console.warn('Firestore stockReceipts listener fallback to local cache:', err.message);
+      }
+    );
+
     return () => {
-      window.removeEventListener(EVENT_NAME, sync);
-      window.removeEventListener('storage', sync);
+      window.removeEventListener(EVENT_NAME, syncLocal);
+      window.removeEventListener('storage', syncLocal);
+      unsubOrders();
+      unsubQuick();
+      unsubReceipts();
     };
   }, []);
 
@@ -205,6 +265,9 @@ export function usePurchaseStore() {
         total: lines.reduce((s, l) => s + l.orderedQty * l.unitCost, 0),
       };
       writeState({ ...current, orders: [order, ...current.orders] });
+      void setDoc(doc(db, Collections.PURCHASE_ORDERS, order.id), order).catch((err) => {
+        console.warn('Failed to persist purchaseOrder to Firestore:', err);
+      });
       return order;
     },
     []
@@ -258,6 +321,14 @@ export function usePurchaseStore() {
         ...current,
         orders: current.orders.map((o) => (o.id === orderId ? updated : o)),
         receipts: [...newReceipts, ...current.receipts],
+      });
+      const batch = writeBatch(db);
+      batch.set(doc(db, Collections.PURCHASE_ORDERS, orderId), updated, { merge: true });
+      newReceipts.forEach((receipt) => {
+        batch.set(doc(db, Collections.STOCK_RECEIPTS, receipt.id), receipt);
+      });
+      void batch.commit().catch((err) => {
+        console.warn('Failed to persist received order to Firestore:', err);
       });
     },
     []
@@ -314,6 +385,14 @@ export function usePurchaseStore() {
         ...current,
         quickPurchases: [qp, ...current.quickPurchases],
         receipts: [...newReceipts, ...current.receipts],
+      });
+      const batch = writeBatch(db);
+      batch.set(doc(db, Collections.QUICK_PURCHASES, qp.id), qp);
+      newReceipts.forEach((receipt) => {
+        batch.set(doc(db, Collections.STOCK_RECEIPTS, receipt.id), receipt);
+      });
+      void batch.commit().catch((err) => {
+        console.warn('Failed to persist quickPurchase to Firestore:', err);
       });
       return qp;
     },

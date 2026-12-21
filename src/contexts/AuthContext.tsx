@@ -1,149 +1,377 @@
 'use client';
 
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import {
+  browserLocalPersistence,
+  browserSessionPersistence,
+  onAuthStateChanged,
+  sendPasswordResetEmail,
+  setPersistence,
+  signInWithEmailAndPassword,
+  signOut,
+  User as FirebaseUser,
+} from 'firebase/auth';
+import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
+import { auth, db, initAnalytics } from '@/lib/firebase';
+import { Collections } from '@/lib/collections';
+import type { RoleKey } from '@/lib/auth/permissions';
 
-export type RestaurantName =
-  | 'Hounslow' |'Reading' |'Dartford' |'Leicester' |'Sangeetha Hounslow' |'Sangeetha Pinner' |'Sangeetha Langley' |'Sangeetha Bracknell' |'Dosa Company Tolworth' |'Dosa Company Milton Keynes';
+export type RestaurantName = string;
 
 export interface RestaurantProfile {
   name: RestaurantName;
-  /** Full display name, e.g. "Madras Flavours Hounslow" */
   fullName: string;
-  /** 3-letter code used in order / dispatch references */
   code: string;
-  /** Free-text address line */
   address: string;
-  /** Manager login details */
   managerName: string;
   managerInitials: string;
   email: string;
-  password: string;
   color: string;
-  /** Approximate scale factor vs. Hounslow flagship for demo figures */
   scale: number;
-  /** Demo food cost % */
   foodCostPct: number;
 }
 
-export const NEW_RESTAURANTS: RestaurantProfile[] = [
-  { name: 'Sangeetha Hounslow', fullName: 'Sangeetha Hounslow', code: 'SGH', address: 'Hounslow, London, UK', managerName: 'Lakshmi Narayanan', managerInitials: 'LN', email: 'sangeetha.hounslow@madrasflavours.co.uk', password: 'MF@SgHounslow2026', color: '#0D9488', scale: 0.85, foodCostPct: 30.6 },
-  { name: 'Sangeetha Pinner', fullName: 'Sangeetha Pinner', code: 'SGP', address: 'Pinner, Middlesex, UK', managerName: 'Ramesh Iyer', managerInitials: 'RI', email: 'sangeetha.pinner@madrasflavours.co.uk', password: 'MF@SgPinner2026', color: '#7C3AED', scale: 0.7, foodCostPct: 29.4 },
-  { name: 'Sangeetha Langley', fullName: 'Sangeetha Langley', code: 'SGL', address: 'Langley, Berkshire, UK', managerName: 'Deepa Krishnan', managerInitials: 'DK', email: 'sangeetha.langley@madrasflavours.co.uk', password: 'MF@SgLangley2026', color: '#EA580C', scale: 0.62, foodCostPct: 31.8 },
-  { name: 'Sangeetha Bracknell', fullName: 'Sangeetha Bracknell', code: 'SGB', address: 'Bracknell, Berkshire, UK', managerName: 'Arun Venkat', managerInitials: 'AV', email: 'sangeetha.bracknell@madrasflavours.co.uk', password: 'MF@SgBracknell2026', color: '#65A30D', scale: 0.58, foodCostPct: 30.2 },
-  { name: 'Dosa Company Tolworth', fullName: 'Dosa Company Tolworth', code: 'DCT', address: 'Tolworth, Surrey, UK', managerName: 'Bhavani Shankar', managerInitials: 'BS', email: 'dosa.tolworth@madrasflavours.co.uk', password: 'MF@DcTolworth2026', color: '#BE185D', scale: 0.66, foodCostPct: 32.4 },
-  { name: 'Dosa Company Milton Keynes', fullName: 'Dosa Company Milton Keynes', code: 'DCM', address: 'Milton Keynes, Buckinghamshire, UK', managerName: 'Gopal Ramachandran', managerInitials: 'GR', email: 'dosa.miltonkeynes@madrasflavours.co.uk', password: 'MF@DcMK2026', color: '#0369A1', scale: 0.74, foodCostPct: 29.9 },
-];
+export const NEW_RESTAURANTS: RestaurantProfile[] = [];
+export const NEW_RESTAURANT_NAMES: RestaurantName[] = [];
+export const ALL_RESTAURANT_NAMES: RestaurantName[] = [];
 
-export const NEW_RESTAURANT_NAMES: RestaurantName[] = NEW_RESTAURANTS.map((r) => r.name);
-
-/** All restaurant names usable in filters */
-export const ALL_RESTAURANT_NAMES: RestaurantName[] = [
-  'Hounslow',
-  'Reading',
-  'Dartford',
-  'Leicester',
-  ...NEW_RESTAURANT_NAMES,
-];
-
-export function getRestaurantProfile(name: string | null | undefined): RestaurantProfile | undefined {
-  return NEW_RESTAURANTS.find((r) => r.name === name);
+export function getRestaurantProfile(): RestaurantProfile | undefined {
+  return undefined;
 }
 
 export interface SessionUser {
   id: string;
   role: string;
+  roleKey: RoleKey;
   name: string;
   email: string;
   initials: string;
   color: string;
   /** null = access to all locations; otherwise locked to a single restaurant */
   restaurant: RestaurantName | null;
-  /** true for central kitchen accounts */
+  restaurantId: string | null;
   isCentralKitchen?: boolean;
+  isSuperAdmin?: boolean;
 }
 
-export const demoAccounts: (SessionUser & { password: string })[] = [
-  { id: 'cred-owner', role: 'Business Owner', name: 'Rajesh Kumar', email: 'owner@madrasflavours.co.uk', password: 'MF@Owner2026', initials: 'RK', color: '#ED1C24', restaurant: null },
-  { id: 'cred-kitchen', role: 'Kitchen Manager', name: 'Priya Sharma', email: 'kitchen@madrasflavours.co.uk', password: 'MF@Kitchen2026', initials: 'PS', color: '#168447', restaurant: null, isCentralKitchen: true },
-  { id: 'cred-finance', role: 'Finance / Auditor', name: 'Vikram Nair', email: 'finance@madrasflavours.co.uk', password: 'MF@Finance2026', initials: 'VN', color: '#7C3AED', restaurant: null },
-  { id: 'cred-hounslow', role: 'Restaurant Manager', name: 'Anita Menon', email: 'hounslow@madrasflavours.co.uk', password: 'MF@Hounslow2026', initials: 'AM', color: '#2563EB', restaurant: 'Hounslow' },
-  { id: 'cred-reading', role: 'Restaurant Manager', name: 'Suresh Pillai', email: 'reading@madrasflavours.co.uk', password: 'MF@Reading2026', initials: 'SP', color: '#0EA5E9', restaurant: 'Reading' },
-  { id: 'cred-dartford', role: 'Restaurant Manager', name: 'Kumar Rajan', email: 'dartford@madrasflavours.co.uk', password: 'MF@Dartford2026', initials: 'KR', color: '#D97706', restaurant: 'Dartford' },
-  { id: 'cred-leicester', role: 'Restaurant Manager', name: 'Meena Lakshmi', email: 'leicester@madrasflavours.co.uk', password: 'MF@Leicester2026', initials: 'ML', color: '#DB2777', restaurant: 'Leicester' },
-  ...NEW_RESTAURANTS.map((r) => ({
-    id: `cred-${r.code.toLowerCase()}`,
-    role: 'Restaurant Manager',
-    name: r.managerName,
-    email: r.email,
-    password: r.password,
-    initials: r.managerInitials,
-    color: r.color,
-    restaurant: r.name as RestaurantName,
-  })),
-];
+const SUPER_ADMIN_EMAILS = new Set([
+  'mfopssuperadmin@gmail.coom',
+  'mfopssuperadmin@gmail.com',
+]);
 
-const STORAGE_KEY = 'madrasops-session';
+function computeInitials(nameOrEmail: string): string {
+  const parts = nameOrEmail.trim().split(/[\s@._-]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return (parts[0]?.slice(0, 2) || 'MF').toUpperCase();
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), ms)),
+  ]);
+}
+
+function inferRoleKey(role: string, isSuperAdmin?: boolean, isCentralKitchen?: boolean, restaurant?: string | null): RoleKey {
+  if (isSuperAdmin) return 'superadmin';
+  const r = role.toLowerCase();
+  if (r.includes('super')) return 'superadmin';
+  if (r.includes('chef')) return 'chef';
+  if (r.includes('finance') || r.includes('auditor')) return 'finance';
+  if (r.includes('kitchen') || isCentralKitchen) return 'kitchen_admin';
+  if (!restaurant) return 'superadmin';
+  return 'restaurant_manager';
+}
+
+async function resolveFirebaseSessionUser(fbUser: FirebaseUser): Promise<SessionUser> {
+  const email = (fbUser.email ?? '').trim().toLowerCase();
+  const isSuper = SUPER_ADMIN_EMAILS.has(email);
+
+  try {
+    const byUid = await withTimeout(getDoc(doc(db, Collections.USERS, fbUser.uid)), 1200);
+    if (byUid.exists()) {
+      const data = byUid.data() as Partial<SessionUser>;
+      const name = data.name || fbUser.displayName || email || 'User';
+      const role = data.role || (isSuper ? 'SaaS Super Admin' : 'User');
+      const restaurant = (data.restaurant ?? null) as string | null;
+      return {
+        id: fbUser.uid,
+        role,
+        roleKey: data.roleKey || inferRoleKey(role, data.isSuperAdmin ?? isSuper, data.isCentralKitchen, restaurant),
+        name,
+        email: data.email || email,
+        initials: data.initials || computeInitials(name),
+        color: data.color || '#ED1C24',
+        restaurant,
+        restaurantId: data.restaurantId ?? null,
+        isCentralKitchen: data.isCentralKitchen,
+        isSuperAdmin: data.isSuperAdmin ?? isSuper,
+      };
+    }
+
+    if (email) {
+      const byEmail = await withTimeout(
+        getDocs(query(collection(db, Collections.USERS), where('email', '==', email), limit(1))),
+        1200
+      );
+      if (!byEmail.empty) {
+        const data = byEmail.docs[0].data() as Partial<SessionUser>;
+        const name = data.name || fbUser.displayName || email;
+        const role = data.role || (isSuper ? 'SaaS Super Admin' : 'User');
+        const restaurant = (data.restaurant ?? null) as string | null;
+        return {
+          id: fbUser.uid,
+          role,
+          roleKey: data.roleKey || inferRoleKey(role, data.isSuperAdmin ?? isSuper, data.isCentralKitchen, restaurant),
+          name,
+          email: data.email || email,
+          initials: data.initials || computeInitials(name),
+          color: data.color || '#ED1C24',
+          restaurant,
+          restaurantId: data.restaurantId ?? null,
+          isCentralKitchen: data.isCentralKitchen,
+          isSuperAdmin: data.isSuperAdmin ?? isSuper,
+        };
+      }
+    }
+  } catch {
+    // Firestore unavailable or rules not yet provisioned; fall through
+  }
+
+  if (isSuper) {
+    return {
+      id: fbUser.uid,
+      role: 'SaaS Super Admin',
+      roleKey: 'superadmin',
+      name: fbUser.displayName || 'MadrasOps Super Admin',
+      email,
+      initials: 'SA',
+      color: '#ED1C24',
+      restaurant: null,
+      restaurantId: null,
+      isSuperAdmin: true,
+    };
+  }
+
+  const displayName = fbUser.displayName || email.split('@')[0] || 'Authenticated User';
+  return {
+    id: fbUser.uid,
+    role: 'Restaurant Manager',
+    roleKey: 'restaurant_manager',
+    name: displayName,
+    email,
+    initials: computeInitials(displayName),
+    color: '#2563EB',
+    restaurant: null,
+    restaurantId: null,
+  };
+}
 
 interface AuthContextValue {
   user: SessionUser | null;
   ready: boolean;
-  /** Restaurant the user is locked to, or null if they can see all */
   lockedRestaurant: RestaurantName | null;
-  login: (user: SessionUser) => void;
-  logout: () => void;
+  lockedRestaurantId: string | null;
+  selectedRestaurantId: string;
+  setSelectedRestaurantId: (id: string) => void;
+  loginWithEmail: (email: string, password: string, rememberMe?: boolean) => Promise<SessionUser>;
+  sendPasswordReset: (email: string) => Promise<void>;
+  logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue>({
   user: null,
   ready: false,
   lockedRestaurant: null,
-  login: () => {},
-  logout: () => {},
+  lockedRestaurantId: null,
+  selectedRestaurantId: 'all',
+  setSelectedRestaurantId: () => {},
+  loginWithEmail: async () => {
+    throw new Error('AuthProvider not mounted');
+  },
+  sendPasswordReset: async () => {
+    throw new Error('AuthProvider not mounted');
+  },
+  logout: async () => {},
 });
+
+const SELECTED_RESTAURANT_KEY = 'madrasops-selected-restaurant';
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [ready, setReady] = useState(false);
+  const [selectedRestaurantId, setSelectedRestaurantIdState] = useState<string>('all');
 
   useEffect(() => {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as SessionUser;
-        const match = demoAccounts.find((a) => a.id === parsed.id);
-        if (match) {
-          // eslint-disable-next-line @typescript-eslint/no-unused-vars
-          const { password, ...safe } = match;
-          setUser(safe);
+      const saved = localStorage.getItem(SELECTED_RESTAURANT_KEY);
+      if (saved) setSelectedRestaurantIdState(saved);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const setSelectedRestaurantId = useCallback((id: string) => {
+    setSelectedRestaurantIdState(id);
+    try {
+      localStorage.setItem(SELECTED_RESTAURANT_KEY, id);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    void initAnalytics();
+    let active = true;
+
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      if (!active) return;
+      if (fbUser) {
+        const resolved = await resolveFirebaseSessionUser(fbUser);
+        if (!active) return;
+        setUser(resolved);
+        setReady(true);
+        void fbUser
+          .getIdToken()
+          .then((idToken) =>
+            fetch('/api/auth/firebase-session', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ idToken, rememberMe: true }),
+            })
+          )
+          .catch(() => {});
+        return;
+      }
+
+      // Check server-verified restaurant/CK session cookie
+      try {
+        const res = await fetch('/api/auth/session', { cache: 'no-store' });
+        if (res.ok) {
+          const data = (await res.json()) as { user: SessionUser | null };
+          if (active && data.user) {
+            setUser(data.user);
+            if (data.user.restaurantId) {
+              setSelectedRestaurantIdState(data.user.restaurantId);
+            }
+            setReady(true);
+            return;
+          }
+        }
+      } catch {
+        // ignore
+      }
+
+      if (active) {
+        setUser(null);
+        setReady(true);
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  const loginWithEmail = useCallback(
+    async (email: string, password: string, rememberMe = true): Promise<SessionUser> => {
+      const trimmed = email.trim();
+
+      // Try server-side restaurant/CK credential verification first if not a superadmin email,
+      // or try Firebase Auth first for standard Firebase Auth accounts
+      if (trimmed.includes('@')) {
+        try {
+          await setPersistence(
+            auth,
+            rememberMe ? browserLocalPersistence : browserSessionPersistence
+          );
+          const cred = await signInWithEmailAndPassword(auth, trimmed, password);
+          const idToken = await cred.user.getIdToken();
+          await fetch('/api/auth/firebase-session', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ idToken, rememberMe }),
+          }).catch(() => {});
+          const resolved = await resolveFirebaseSessionUser(cred.user);
+          setUser(resolved);
+          if (resolved.restaurantId) {
+            setSelectedRestaurantIdState(resolved.restaurantId);
+          }
+          setReady(true);
+          return resolved;
+        } catch (fbErr) {
+          const code =
+            typeof fbErr === 'object' && fbErr !== null && 'code' in fbErr
+              ? String((fbErr as { code: unknown }).code)
+              : '';
+          // Fall through to Central Kitchen / Restaurant server login on credential mismatch
+          if (
+            code !== 'auth/invalid-credential' &&
+            code !== 'auth/user-not-found' &&
+            code !== 'auth/wrong-password' &&
+            code !== 'auth/configuration-not-found'
+          ) {
+            throw fbErr;
+          }
         }
       }
-    } catch {
-      // ignore corrupted session
-    }
-    setReady(true);
+
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: trimmed, password, rememberMe }),
+      });
+
+      const body = (await res.json().catch(() => ({}))) as {
+        user?: SessionUser;
+        error?: string;
+      };
+      if (!res.ok || !body.user) {
+        throw new Error(body.error || 'Invalid email or password.');
+      }
+
+      setUser(body.user);
+      if (body.user.restaurantId) {
+        setSelectedRestaurantIdState(body.user.restaurantId);
+      }
+      setReady(true);
+      return body.user;
+    },
+    []
+  );
+
+  const sendPasswordReset = useCallback(async (email: string): Promise<void> => {
+    await sendPasswordResetEmail(auth, email.trim());
   }, []);
 
-  const login = useCallback((u: SessionUser) => {
-    setUser(u);
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(u));
-    } catch {
-      // storage unavailable
-    }
-  }, []);
-
-  const logout = useCallback(() => {
+  const logout = useCallback(async (): Promise<void> => {
+    await Promise.allSettled([
+      signOut(auth),
+      fetch('/api/auth/logout', { method: 'POST' }),
+    ]);
     setUser(null);
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // storage unavailable
-    }
   }, []);
+
+  const lockedRestaurant = user?.restaurant ?? null;
+  const lockedRestaurantId = user?.restaurantId ?? null;
+  const effectiveSelectedRestaurantId = lockedRestaurantId ?? selectedRestaurantId;
 
   return (
     <AuthContext.Provider
-      value={{ user, ready, lockedRestaurant: user?.restaurant ?? null, login, logout }}
+      value={{
+        user,
+        ready,
+        lockedRestaurant,
+        lockedRestaurantId,
+        selectedRestaurantId: effectiveSelectedRestaurantId,
+        setSelectedRestaurantId,
+        loginWithEmail,
+        sendPasswordReset,
+        logout,
+      }}
     >
       {children}
     </AuthContext.Provider>
@@ -154,27 +382,12 @@ export function useAuth() {
   return useContext(AuthContext);
 }
 
-/**
- * Returns the restaurant the current session is scoped to (null = all).
- * Before the session is hydrated it returns null so SSR and first client render match.
- */
 export function useScopedRestaurant(): RestaurantName | null {
   const { lockedRestaurant } = useAuth();
   return lockedRestaurant;
 }
 
-/**
- * Match helper: true if a record's restaurant string belongs to the scope (or no scope).
- * Legacy short names (e.g. "Hounslow") do not match longer names that contain them
- * (e.g. "Sangeetha Hounslow").
- */
 export function matchesScope(scope: RestaurantName | null, value: string | undefined | null): boolean {
   if (!scope) return true;
-  const v = (value ?? '').toLowerCase();
-  const s = scope.toLowerCase();
-  if (!v.includes(s)) return false;
-  const longer = ALL_RESTAURANT_NAMES.filter(
-    (n) => n.toLowerCase() !== s && n.toLowerCase().includes(s)
-  );
-  return !longer.some((n) => v.includes(n.toLowerCase()));
+  return (value ?? '').toLowerCase().includes(scope.toLowerCase());
 }

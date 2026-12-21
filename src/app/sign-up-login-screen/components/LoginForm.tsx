@@ -1,11 +1,11 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useRouter } from 'next/navigation';
-import { Eye, EyeOff, LogIn, Copy, Check, AlertCircle } from 'lucide-react';
+import { Eye, EyeOff, LogIn, AlertCircle } from 'lucide-react';
 import { toast } from 'sonner';
-import { demoAccounts, useAuth, NEW_RESTAURANT_NAMES } from '@/contexts/AuthContext';
+import { useAuth } from '@/contexts/AuthContext';
 
 interface LoginFormValues {
   email: string;
@@ -13,73 +13,86 @@ interface LoginFormValues {
   rememberMe: boolean;
 }
 
-const demoCredentials = demoAccounts.map((a) => ({
-  id: a.id,
-  role: a.restaurant ? `${a.restaurant} Manager` : a.role,
-  subtitle: a.restaurant ? `${NEW_RESTAURANT_NAMES.includes(a.restaurant) ? a.restaurant : `Madras Flavours ${a.restaurant}`} only` : a.isCentralKitchen ? 'Central Kitchen' : 'All locations',
-  email: a.email,
-  password: a.password,
-  color: a.color,
-}));
+function getAuthErrorMessage(err: unknown): string {
+  const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code: unknown }).code) : '';
+  switch (code) {
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Invalid email or password. Please check your credentials and try again.';
+    case 'auth/invalid-email':
+      return 'Please enter a valid email address or username.';
+    case 'auth/user-disabled':
+      return 'This account has been disabled. Contact your administrator.';
+    case 'auth/too-many-requests':
+      return 'Too many failed sign-in attempts. Please wait a few minutes and try again.';
+    case 'auth/configuration-not-found':
+      return 'Firebase Email/Password authentication is not enabled yet.';
+    case 'auth/network-request-failed':
+      return 'Network error while contacting authentication service. Check your connection.';
+    default:
+      return err instanceof Error ? err.message : 'Unable to sign in. Please try again.';
+  }
+}
 
 export default function LoginForm() {
   const router = useRouter();
-  const { login } = useAuth();
+  const { user, ready, loginWithEmail, sendPasswordReset } = useAuth();
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [isResetting, setIsResetting] = useState(false);
   const [loginError, setLoginError] = useState('');
 
   const {
     register,
     handleSubmit,
-    setValue,
+    getValues,
     formState: { errors },
   } = useForm<LoginFormValues>({
-    defaultValues: { email: '', password: '', rememberMe: false },
+    defaultValues: { email: '', password: '', rememberMe: true },
   });
 
-  const handleCopy = async (text: string, fieldId: string) => {
-    await navigator.clipboard.writeText(text);
-    setCopiedField(fieldId);
-    setTimeout(() => setCopiedField(null), 1500);
-  };
+  useEffect(() => {
+    if (ready && user) {
+      router.replace('/');
+    }
+  }, [ready, user, router]);
 
-  const handleUseCredential = (cred: (typeof demoCredentials)[0]) => {
-    setValue('email', cred.email);
-    setValue('password', cred.password);
-    setLoginError('');
-  };
-
-  // Backend integration point: replace with real auth API call
   const onSubmit = async (data: LoginFormValues) => {
     setIsLoading(true);
     setLoginError('');
-    await new Promise((r) => setTimeout(r, 1000));
-
-    const valid = demoCredentials.find(
-      (c) => c.email === data.email && c.password === data.password
-    );
-
-    if (valid) {
-      const account = demoAccounts.find((a) => a.id === valid.id);
-      if (account) {
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        const { password, ...sessionUser } = account;
-        login(sessionUser);
-      }
-      toast.success(`Welcome back! Signed in as ${valid.role}`);
-      setTimeout(() => router.push('/'), 500);
-    } else {
-      setLoginError('Invalid credentials — use the demo accounts below to sign in.');
+    try {
+      const signedInUser = await loginWithEmail(data.email, data.password, data.rememberMe);
+      toast.success(`Welcome back, ${signedInUser.name}! Signed in as ${signedInUser.role}`);
+      router.replace('/');
+    } catch (err) {
+      setLoginError(getAuthErrorMessage(err));
+    } finally {
+      setIsLoading(false);
     }
-    setIsLoading(false);
+  };
+
+  const handleForgotPassword = async () => {
+    const email = getValues('email').trim();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setLoginError('Enter your account email address first, then click "Forgot password?".');
+      return;
+    }
+    setIsResetting(true);
+    setLoginError('');
+    try {
+      await sendPasswordReset(email);
+      toast.success(`Password reset email sent to ${email}`);
+    } catch (err) {
+      setLoginError(getAuthErrorMessage(err));
+    } finally {
+      setIsResetting(false);
+    }
   };
 
   return (
     <div className="flex-1 flex items-center justify-center p-8 lg:p-12">
       <div className="w-full max-w-md">
-        {/* Mobile logo */}
         <div className="flex items-center gap-2 mb-8 lg:hidden">
           <div
             className="rounded-lg flex items-center justify-center font-bold text-white"
@@ -97,29 +110,27 @@ export default function LoginForm() {
             Sign in to MadrasOps
           </h2>
           <p style={{ fontSize: 14, color: 'var(--muted-foreground)', marginTop: 6 }}>
-            Kitchen operations for Madras Flavours Kitchens
+            Role-based operations portal for Madras Flavours Kitchens &amp; Restaurants
           </p>
         </div>
 
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-5" noValidate>
-          {/* Email */}
           <div>
             <label
               htmlFor="login-email"
               className="label-text block mb-1.5"
               style={{ fontSize: 13, fontWeight: 500 }}
             >
-              Email address
+              Email address or Username
             </label>
             <input
               id="login-email"
-              type="email"
-              autoComplete="email"
+              type="text"
+              autoComplete="username"
               className="input-field"
-              placeholder="you@madrasflavours.co.uk"
+              placeholder="restaurant@email.com or admin"
               {...register('email', {
-                required: 'Email is required',
-                pattern: { value: /^[^\s@]+@[^\s@]+\.[^\s@]+$/, message: 'Enter a valid email address' },
+                required: 'Email or username is required',
               })}
             />
             {errors.email && (
@@ -129,7 +140,6 @@ export default function LoginForm() {
             )}
           </div>
 
-          {/* Password */}
           <div>
             <div className="flex items-center justify-between mb-1.5">
               <label
@@ -139,12 +149,15 @@ export default function LoginForm() {
               >
                 Password
               </label>
-              <span
-                className="text-xs cursor-pointer"
+              <button
+                type="button"
+                onClick={handleForgotPassword}
+                disabled={isResetting}
+                className="text-xs cursor-pointer bg-transparent border-0 p-0"
                 style={{ color: 'var(--primary)', fontSize: 12 }}
               >
-                Forgot password?
-              </span>
+                {isResetting ? 'Sending reset…' : 'Forgot password?'}
+              </button>
             </div>
             <div className="relative">
               <input
@@ -153,7 +166,9 @@ export default function LoginForm() {
                 autoComplete="current-password"
                 className="input-field pr-10"
                 placeholder="Enter your password"
-                {...register('password', { required: 'Password is required', minLength: { value: 6, message: 'Password must be at least 6 characters' } })}
+                {...register('password', {
+                  required: 'Password is required',
+                })}
               />
               <button
                 type="button"
@@ -172,7 +187,6 @@ export default function LoginForm() {
             )}
           </div>
 
-          {/* Remember me */}
           <div className="flex items-center gap-2">
             <input
               id="login-remember"
@@ -182,22 +196,20 @@ export default function LoginForm() {
               {...register('rememberMe')}
             />
             <label htmlFor="login-remember" style={{ fontSize: 13, color: 'var(--muted-foreground)', cursor: 'pointer' }}>
-              Remember me for 30 days
+              Keep me signed in on this device
             </label>
           </div>
 
-          {/* Error */}
           {loginError && (
             <div
               className="flex items-start gap-2 rounded-lg p-3"
               style={{ background: '#FEF2F2', border: '1px solid #FECACA' }}
             >
-              <AlertCircle size={15} style={{ color: 'var(--primary)', marginTop: 1, shrink: 0 }} />
+              <AlertCircle size={15} className="shrink-0" style={{ color: 'var(--primary)', marginTop: 1 }} />
               <p style={{ fontSize: 13, color: '#991B1B', lineHeight: 1.4 }}>{loginError}</p>
             </div>
           )}
 
-          {/* Submit */}
           <button
             type="submit"
             disabled={isLoading}
@@ -221,79 +233,8 @@ export default function LoginForm() {
           </button>
         </form>
 
-        {/* Demo Credentials */}
-        <div
-          className="mt-8 rounded-xl overflow-hidden"
-          style={{ border: '1px solid var(--border)' }}
-        >
-          <div
-            className="px-4 py-3 flex items-center justify-between"
-            style={{ background: 'var(--muted)', borderBottom: '1px solid var(--border)' }}
-          >
-            <span className="font-semibold" style={{ fontSize: 12, color: 'var(--muted-foreground)', letterSpacing: '0.05em', textTransform: 'uppercase' }}>
-              Demo Accounts
-            </span>
-            <span
-              className="demo-badge"
-            >
-              DEMO DATA
-            </span>
-          </div>
-          <div>
-            {demoCredentials.map((cred, idx) => (
-              <div
-                key={cred.id}
-                className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-muted cursor-pointer"
-                style={{
-                  borderBottom: idx < demoCredentials.length - 1 ? '1px solid var(--border)' : 'none',
-                }}
-                onClick={() => handleUseCredential(cred)}
-              >
-                <div
-                  className="shrink-0 rounded-full flex items-center justify-center text-white font-bold"
-                  style={{ width: 28, height: 28, background: cred.color, fontSize: 10 }}
-                >
-                  {cred.role.charAt(0)}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="font-semibold" style={{ fontSize: 12.5, color: 'var(--foreground)' }}>
-                    {cred.role}
-                  </div>
-                  <div className="truncate" style={{ fontSize: 11.5, color: 'var(--muted-foreground)' }}>
-                    {cred.email}
-                  </div>
-                </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={(e) => { e.stopPropagation(); handleCopy(cred.email, `${cred.id}-email`); }}
-                    className="p-1 rounded transition-colors hover:bg-border"
-                    title="Copy email"
-                    aria-label={`Copy email for ${cred.role}`}
-                  >
-                    {copiedField === `${cred.id}-email` ? (
-                      <Check size={12} style={{ color: 'var(--accent)' }} />
-                    ) : (
-                      <Copy size={12} style={{ color: 'var(--muted-foreground)' }} />
-                    )}
-                  </button>
-                  <span
-                    className="rounded px-2 py-0.5 font-medium text-white text-xs"
-                    style={{ background: cred.color, fontSize: 10 }}
-                  >
-                    Use
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
         <p className="mt-6 text-center" style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>
-          Don&apos;t have an account?{' '}
-          <span className="font-semibold cursor-pointer" style={{ color: 'var(--primary)' }}>
-            Contact your administrator
-          </span>
+          Sign in with your restaurant or Central Kitchen email &amp; password.
         </p>
       </div>
     </div>

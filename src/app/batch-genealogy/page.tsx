@@ -1,158 +1,170 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import AppLayout from '@/components/AppLayout';
-import { GitBranch, Search, ChevronRight, Package, Truck, PackageCheck, ShoppingCart, AlertTriangle, Download } from 'lucide-react';
-
-interface BatchNode {
-  id: string;
-  type: 'ingredient' | 'production' | 'dispatch' | 'receipt' | 'sale' | 'wastage';
-  label: string;
-  detail: string;
-  date: string;
-  quantity: string;
-  location: string;
-  status: 'ok' | 'warning' | 'quarantined';
-}
-
-interface BatchRecord {
-  batchId: string;
-  ingredient: string;
-  supplier: string;
-  supplierLot: string;
-  productionDate: string;
-  expiryDate: string;
-  qtyProduced: number;
-  qtyDispatched: number;
-  qtyRemaining: number;
-  qtyConsumed: number;
-  qtyWasted: number;
-  affectedLocations: string[];
-  relatedOrders: string[];
-  status: 'active' | 'depleted' | 'quarantined' | 'recalled';
-  nodes: BatchNode[];
-}
-
-const batchRecords: BatchRecord[] = [
-  {
-    batchId: 'BT-2026-283-001',
-    ingredient: 'Dosa Batter',
-    supplier: 'Central Kitchen — Madras Flavours Kitchens',
-    supplierLot: 'CK-LOT-2026-283-A',
-    productionDate: '2026-10-10',
-    expiryDate: '2026-10-14',
-    qtyProduced: 100,
-    qtyDispatched: 25,
-    qtyRemaining: 4.2,
-    qtyConsumed: 19.3,
-    qtyWasted: 1.5,
-    affectedLocations: ['Hounslow', 'Reading'],
-    relatedOrders: ['MF-HOU-10482', 'MF-HOU-10483', 'MF-REA-10201'],
-    status: 'active',
-    nodes: [
-      { id: 'n1', type: 'ingredient', label: 'Raw Ingredients', detail: 'Rice 60kg, Urad Dal 20kg, Fenugreek 2kg', date: '2026-10-09', quantity: '82 kg inputs', location: 'Central Kitchen', status: 'ok' },
-      { id: 'n2', type: 'production', label: 'Production Batch', detail: 'Batch BT-2026-283-001 produced', date: '2026-10-10', quantity: '100 kg yield', location: 'Central Kitchen', status: 'ok' },
-      { id: 'n3', type: 'dispatch', label: 'Dispatched to Hounslow', detail: 'Dispatch order DO-2026-283-H01', date: '2026-10-10', quantity: '15 kg', location: 'In Transit', status: 'ok' },
-      { id: 'n4', type: 'receipt', label: 'Received at Hounslow', detail: 'GRN-2026-283-H01 — 15 kg accepted', date: '2026-10-10', quantity: '15 kg', location: 'Hounslow', status: 'ok' },
-      { id: 'n5', type: 'dispatch', label: 'Dispatched to Reading', detail: 'Dispatch order DO-2026-283-R01', date: '2026-10-10', quantity: '10 kg', location: 'In Transit', status: 'ok' },
-      { id: 'n6', type: 'receipt', label: 'Received at Reading', detail: 'GRN-2026-283-R01 — 10 kg accepted', date: '2026-10-10', quantity: '10 kg', location: 'Reading', status: 'ok' },
-      { id: 'n7', type: 'sale', label: 'EPOS Consumption', detail: 'MF-HOU-10482: Masala Dosa × 3 (300g)', date: '2026-10-11', quantity: '300 g consumed', location: 'Hounslow', status: 'ok' },
-      { id: 'n8', type: 'wastage', label: 'Wastage Recorded', detail: 'W-001: 500g expired before use', date: '2026-10-11', quantity: '500 g wasted', location: 'Hounslow', status: 'warning' },
-    ],
-  },
-  {
-    batchId: 'BT-2026-283-002',
-    ingredient: 'Idly Batter',
-    supplier: 'Central Kitchen — Madras Flavours Kitchens',
-    supplierLot: 'CK-LOT-2026-283-B',
-    productionDate: '2026-10-10',
-    expiryDate: '2026-10-15',
-    qtyProduced: 80,
-    qtyDispatched: 30,
-    qtyRemaining: 8.5,
-    qtyConsumed: 20.5,
-    qtyWasted: 1.0,
-    affectedLocations: ['Hounslow', 'Dartford', 'Leicester'],
-    relatedOrders: ['MF-HOU-10490', 'MF-DAR-10105'],
-    status: 'active',
-    nodes: [
-      { id: 'n1', type: 'ingredient', label: 'Raw Ingredients', detail: 'Rice 50kg, Urad Dal 15kg', date: '2026-10-09', quantity: '65 kg inputs', location: 'Central Kitchen', status: 'ok' },
-      { id: 'n2', type: 'production', label: 'Production Batch', detail: 'Batch BT-2026-283-002 produced', date: '2026-10-10', quantity: '80 kg yield', location: 'Central Kitchen', status: 'ok' },
-      { id: 'n3', type: 'dispatch', label: 'Dispatched to Hounslow', detail: 'Dispatch order DO-2026-283-H02', date: '2026-10-10', quantity: '10 kg', location: 'In Transit', status: 'ok' },
-      { id: 'n4', type: 'receipt', label: 'Received at Hounslow', detail: 'GRN-2026-283-H02 — 10 kg accepted', date: '2026-10-10', quantity: '10 kg', location: 'Hounslow', status: 'ok' },
-      { id: 'n5', type: 'sale', label: 'EPOS Consumption', detail: 'MF-HOU-10490: Idly × 5 (800g)', date: '2026-10-11', quantity: '800 g consumed', location: 'Hounslow', status: 'ok' },
-    ],
-  },
-  {
-    batchId: 'BT-2026-279-008',
-    ingredient: 'Paneer',
-    supplier: 'Fresh Dairy Supplies Ltd',
-    supplierLot: 'FDS-2026-279-P1',
-    productionDate: '2026-10-06',
-    expiryDate: '2026-10-16',
-    qtyProduced: 20,
-    qtyDispatched: 8,
-    qtyRemaining: 1.5,
-    qtyConsumed: 6.2,
-    qtyWasted: 0.3,
-    affectedLocations: ['Hounslow', 'Reading'],
-    relatedOrders: ['MF-HOU-10488'],
-    status: 'active',
-    nodes: [
-      { id: 'n1', type: 'ingredient', label: 'Supplier Delivery', detail: 'FDS-2026-279-P1 — 20kg paneer', date: '2026-10-06', quantity: '20 kg', location: 'Central Kitchen', status: 'ok' },
-      { id: 'n2', type: 'dispatch', label: 'Dispatched to Hounslow', detail: 'Dispatch order DO-2026-279-H01', date: '2026-10-07', quantity: '5 kg', location: 'In Transit', status: 'ok' },
-      { id: 'n3', type: 'receipt', label: 'Received at Hounslow', detail: 'GRN-2026-279-H01 — 5 kg accepted', date: '2026-10-07', quantity: '5 kg', location: 'Hounslow', status: 'ok' },
-      { id: 'n4', type: 'wastage', label: 'Wastage — Burnt', detail: 'W-006: 300g overcooked during prep', date: '2026-10-09', quantity: '300 g wasted', location: 'Hounslow', status: 'warning' },
-      { id: 'n5', type: 'sale', label: 'EPOS Consumption', detail: 'MF-HOU-10488: Paneer Butter Masala × 4', date: '2026-10-11', quantity: '480 g consumed', location: 'Hounslow', status: 'ok' },
-    ],
-  },
-];
+import {
+  GitBranch,
+  Search,
+  ChevronRight,
+  Package,
+  Truck,
+  PackageCheck,
+  ShoppingCart,
+  AlertTriangle,
+  RefreshCw,
+  Layers,
+  ExternalLink,
+} from 'lucide-react';
+import { useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
+import { UnifiedBatchRecord } from '@/lib/tracking/types';
 
 const typeIcons: Record<string, React.ReactNode> = {
   ingredient: <Package size={14} />,
   production: <GitBranch size={14} />,
+  packing: <Layers size={14} />,
   dispatch: <Truck size={14} />,
   receipt: <PackageCheck size={14} />,
-  sale: <ShoppingCart size={14} />,
+  order: <ShoppingCart size={14} />,
   wastage: <AlertTriangle size={14} />,
 };
 
 const typeColors: Record<string, string> = {
   ingredient: '#6366F1',
   production: '#168447',
+  packing: '#0EA5E9',
   dispatch: '#F9B233',
   receipt: '#0EA5E9',
-  sale: '#ED1C24',
+  order: '#ED1C24',
   wastage: '#EF4444',
 };
 
 const statusColors: Record<string, { bg: string; text: string }> = {
-  active: { bg: '#DCFCE7', text: '#166534' },
-  depleted: { bg: '#F3F4F6', text: '#6B7280' },
-  quarantined: { bg: '#FEF9C3', text: '#854D0E' },
-  recalled: { bg: '#FEE2E2', text: '#991B1B' },
+  completed: { bg: '#DCFCE7', text: '#166534' },
+  received: { bg: '#DBEAFE', text: '#1E40AF' },
+  in_progress: { bg: '#FEF9C3', text: '#854D0E' },
+  pending: { bg: '#FEF9C3', text: '#854D0E' },
+  cancelled: { bg: '#FEE2E2', text: '#991B1B' },
 };
 
-export default function BatchGenealogyPage() {
-  const [search, setSearch] = useState('');
-  const [selectedBatch, setSelectedBatch] = useState<BatchRecord | null>(batchRecords[0]);
+function BatchGenealogyInner() {
+  const searchParams = useSearchParams();
+  const initialBatchParam = searchParams.get('batch') ?? '';
+  const { data, loading, error, refresh } = useHounslowTracking();
 
-  const filtered = batchRecords.filter((b) =>
-    !search || b.batchId.toLowerCase().includes(search.toLowerCase()) || b.ingredient.toLowerCase().includes(search.toLowerCase())
-  );
+  const [search, setSearch] = useState(initialBatchParam);
+  const [typeFilter, setTypeFilter] = useState<'all' | 'production' | 'raw_grn' | 'hounslow'>('all');
+  const [selectedUid, setSelectedUid] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialBatchParam) {
+      setSearch(initialBatchParam);
+    }
+  }, [initialBatchParam]);
+
+  const batches = data?.batches ?? [];
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return batches.filter((b) => {
+      if (typeFilter === 'production' && b.batchType !== 'production') return false;
+      if (typeFilter === 'raw_grn' && b.batchType !== 'raw_grn') return false;
+      if (typeFilter === 'hounslow' && b.hounslowOrders.length === 0) return false;
+      if (!q) return true;
+      return (
+        b.batchCode.toLowerCase().includes(q) ||
+        b.batchId.toLowerCase().includes(q) ||
+        b.itemName.toLowerCase().includes(q) ||
+        b.hounslowOrders.some((o) => o.orderId.toLowerCase().includes(q)) ||
+        b.ingredientsUsed.some((i) => i.grnBatchNumbers.some((g) => g.toLowerCase().includes(q)))
+      );
+    });
+  }, [batches, search, typeFilter]);
+
+  const selectedBatch: UnifiedBatchRecord | null = useMemo(() => {
+    if (filtered.length === 0) return null;
+    if (selectedUid) {
+      const found = filtered.find((b) => b.uid === selectedUid);
+      if (found) return found;
+    }
+    if (initialBatchParam) {
+      const exact = filtered.find(
+        (b) =>
+          b.batchCode.toLowerCase() === initialBatchParam.toLowerCase() ||
+          b.batchId.toLowerCase() === initialBatchParam.toLowerCase()
+      );
+      if (exact) return exact;
+    }
+    return filtered[0];
+  }, [filtered, selectedUid, initialBatchParam]);
+
+  const prodCount = batches.filter((b) => b.batchType === 'production').length;
+  const rawCount = batches.filter((b) => b.batchType === 'raw_grn').length;
+  const hounslowLinkedCount = batches.filter((b) => b.hounslowOrders.length > 0).length;
 
   return (
     <AppLayout>
       <div className="flex items-start justify-between mb-6 flex-wrap gap-4">
         <div>
-          <h1 className="page-title">Batch Genealogy</h1>
+          <h1 className="page-title">Batch Genealogy · {data?.restaurant.name ?? 'All Restaurants'}</h1>
           <p style={{ fontSize: 13.5, color: 'var(--muted-foreground)', marginTop: 4 }}>
-            Full forward and backward traceability for every production batch
+            Two-tier batch traceability: Central Kitchen Production Batches (Julian batch codes) &amp; Raw / GRN Intake Batches linked to {data?.restaurant.name ?? 'All Restaurants'}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <button className="btn-secondary" style={{ padding: '8px 12px' }}><Download size={14} /> Export Trace</button>
+        <button className="btn-secondary" style={{ padding: '8px 12px' }} onClick={() => void refresh()}>
+          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Sync Live Data
+        </button>
+      </div>
+
+      {/* Summary Cards */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+        <div className="metric-card">
+          <p className="label-text">Total Tracked Batches</p>
+          <p className="metric-value">{batches.length}</p>
         </div>
+        <div className="metric-card">
+          <p className="label-text">Type 1 · CK Production Batches</p>
+          <p className="metric-value" style={{ color: '#166534' }}>{prodCount}</p>
+        </div>
+        <div className="metric-card">
+          <p className="label-text">Type 2 · Raw / GRN Batches</p>
+          <p className="metric-value" style={{ color: '#1E40AF' }}>{rawCount}</p>
+        </div>
+        <div className="metric-card">
+          <p className="label-text">Linked to Orders</p>
+          <p className="metric-value" style={{ color: 'var(--primary)' }}>{hounslowLinkedCount}</p>
+        </div>
+      </div>
+
+      {error && (
+        <div className="card mb-5" style={{ borderColor: '#FECACA', background: '#FEF2F2', color: '#991B1B', fontSize: 13 }}>
+          {error}
+        </div>
+      )}
+
+      {/* Filter Tabs */}
+      <div className="flex flex-wrap gap-2 mb-5">
+        {[
+          { id: 'all', label: `All Batches (${batches.length})` },
+          { id: 'hounslow', label: `Order Linked (${hounslowLinkedCount})` },
+          { id: 'production', label: `Production Batches (${prodCount})` },
+          { id: 'raw_grn', label: `Raw / GRN Batches (${rawCount})` },
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            onClick={() => setTypeFilter(tab.id as typeof typeFilter)}
+            className="rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors"
+            style={{
+              background: typeFilter === tab.id ? 'var(--primary)' : 'var(--card)',
+              color: typeFilter === tab.id ? '#fff' : 'var(--muted-foreground)',
+              border: '1px solid var(--border)',
+              cursor: 'pointer',
+            }}
+          >
+            {tab.label}
+          </button>
+        ))}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -160,116 +172,218 @@ export default function BatchGenealogyPage() {
         <div className="lg:col-span-1">
           <div className="card p-0 overflow-hidden">
             <div className="px-4 py-3 border-b" style={{ borderColor: 'var(--border)' }}>
+              <h3 style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>
+                Batch Numbers ({filtered.length})
+              </h3>
               <div className="relative">
                 <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--muted-foreground)' }} />
-                <input className="input-field pl-8 w-full" placeholder="Search batch or ingredient..." value={search} onChange={(e) => setSearch(e.target.value)} />
+                <input
+                  className="input-field pl-9 w-full"
+                  placeholder="Search batchCode, batchId, item, order..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
               </div>
             </div>
-            <div className="overflow-y-auto" style={{ maxHeight: 600 }}>
-              {filtered.map((batch) => (
-                <div
-                  key={batch.batchId}
-                  className="px-4 py-3 border-b cursor-pointer transition-colors"
-                  style={{
-                    borderColor: 'var(--border)',
-                    background: selectedBatch?.batchId === batch.batchId ? 'var(--accent)' : 'transparent',
-                  }}
-                  onClick={() => setSelectedBatch(batch)}
-                >
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <div style={{ fontSize: 13, fontWeight: 600 }}>{batch.ingredient}</div>
-                      <div style={{ fontSize: 11, color: 'var(--muted-foreground)', fontFamily: 'monospace' }}>{batch.batchId}</div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span style={{ display: 'inline-block', padding: '2px 7px', borderRadius: 4, fontSize: 10, fontWeight: 600, background: statusColors[batch.status].bg, color: statusColors[batch.status].text, textTransform: 'capitalize' }}>
-                        {batch.status}
-                      </span>
-                      <ChevronRight size={14} style={{ color: 'var(--muted-foreground)' }} />
-                    </div>
-                  </div>
-                  <div style={{ fontSize: 11, color: 'var(--muted-foreground)', marginTop: 4 }}>
-                    Produced: {batch.productionDate} · Expires: {batch.expiryDate}
-                  </div>
+            <div className="overflow-y-auto" style={{ maxHeight: 620 }}>
+              {loading && batches.length === 0 ? (
+                <div className="p-6 text-center" style={{ fontSize: 13, color: 'var(--muted-foreground)' }}>
+                  Loading Central Kitchen &amp; Hounslow batches…
                 </div>
-              ))}
+              ) : filtered.length === 0 ? (
+                <div className="p-6 text-center" style={{ fontSize: 13, color: 'var(--muted-foreground)' }}>
+                  No batches matched your filter.
+                </div>
+              ) : (
+                filtered.slice(0, 120).map((b) => {
+                  const sc = statusColors[b.status] ?? { bg: '#F3F4F6', text: '#4B5563' };
+                  const isSelected = selectedBatch?.uid === b.uid;
+                  return (
+                    <div
+                      key={b.uid}
+                      className="px-4 py-3 border-b cursor-pointer transition-colors"
+                      style={{
+                        borderColor: 'var(--border)',
+                        background: isSelected ? 'var(--accent)' : 'transparent',
+                      }}
+                      onClick={() => setSelectedUid(b.uid)}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span
+                              style={{
+                                fontSize: 10,
+                                fontWeight: 700,
+                                padding: '1px 6px',
+                                borderRadius: 4,
+                                background: b.batchType === 'production' ? '#DCFCE7' : '#DBEAFE',
+                                color: b.batchType === 'production' ? '#166534' : '#1E40AF',
+                              }}
+                            >
+                              {b.batchType === 'production' ? 'CK PROD' : 'RAW/GRN'}
+                            </span>
+                            <span style={{ fontSize: 12.5, fontWeight: 700, fontFamily: 'monospace' }}>
+                              {b.batchCode}
+                            </span>
+                          </div>
+                          <div className="truncate" style={{ fontSize: 13, fontWeight: 600, marginTop: 2 }}>
+                            {b.itemName}
+                          </div>
+                        </div>
+                        <ChevronRight size={14} className="shrink-0" style={{ color: 'var(--muted-foreground)' }} />
+                      </div>
+                      <div className="flex items-center justify-between mt-1.5 gap-2">
+                        <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>
+                          {b.date} · {b.hounslowOrders.length} Hounslow orders
+                        </span>
+                        <span
+                          style={{
+                            padding: '1px 7px',
+                            borderRadius: 4,
+                            fontSize: 10.5,
+                            fontWeight: 600,
+                            background: sc.bg,
+                            color: sc.text,
+                            textTransform: 'capitalize',
+                          }}
+                        >
+                          {b.status.replace('_', ' ')}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         </div>
 
-        {/* Batch Detail */}
-        {selectedBatch && (
+        {/* Batch Trace Detail */}
+        {selectedBatch ? (
           <div className="lg:col-span-2 space-y-4">
-            {/* Header */}
             <div className="card">
-              <div className="flex items-start justify-between mb-4">
+              <div className="flex items-start justify-between mb-4 flex-wrap gap-3">
                 <div>
-                  <h2 style={{ fontSize: 17, fontWeight: 700 }}>{selectedBatch.ingredient}</h2>
-                  <div style={{ fontSize: 12, color: 'var(--muted-foreground)', fontFamily: 'monospace', marginTop: 2 }}>{selectedBatch.batchId}</div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        padding: '2px 8px',
+                        borderRadius: 4,
+                        background: selectedBatch.batchType === 'production' ? '#DCFCE7' : '#DBEAFE',
+                        color: selectedBatch.batchType === 'production' ? '#166534' : '#1E40AF',
+                      }}
+                    >
+                      {selectedBatch.batchType === 'production' ? 'Production Batch (ck_batches)' : 'Raw / GRN Batch (ck_stock_in)'}
+                    </span>
+                    <span style={{ fontSize: 12, fontFamily: 'monospace', color: 'var(--muted-foreground)' }}>
+                      {selectedBatch.batchId}
+                    </span>
+                  </div>
+                  <h2 style={{ fontSize: 18, fontWeight: 700, marginTop: 6 }}>
+                    {selectedBatch.itemName} · Code {selectedBatch.batchCode}
+                  </h2>
+                  <p style={{ fontSize: 12.5, color: 'var(--muted-foreground)', marginTop: 2 }}>
+                    {selectedBatch.supplierOrStation} · Date: {selectedBatch.date}
+                    {selectedBatch.expiryDate ? ` · Expiry: ${selectedBatch.expiryDate}` : ''}
+                  </p>
                 </div>
-                <span style={{ display: 'inline-block', padding: '3px 10px', borderRadius: 5, fontSize: 11, fontWeight: 700, background: statusColors[selectedBatch.status].bg, color: statusColors[selectedBatch.status].text, textTransform: 'uppercase' }}>
-                  {selectedBatch.status}
+                <span
+                  style={{
+                    padding: '4px 10px',
+                    borderRadius: 5,
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    background: (statusColors[selectedBatch.status] ?? { bg: '#F3F4F6' }).bg,
+                    color: (statusColors[selectedBatch.status] ?? { text: '#4B5563' }).text,
+                    textTransform: 'capitalize',
+                  }}
+                >
+                  {selectedBatch.status.replace('_', ' ')}
                 </span>
               </div>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                {[
-                  { label: 'Produced', value: `${selectedBatch.qtyProduced} kg` },
-                  { label: 'Dispatched', value: `${selectedBatch.qtyDispatched} kg` },
-                  { label: 'Consumed', value: `${selectedBatch.qtyConsumed} kg` },
-                  { label: 'Remaining', value: `${selectedBatch.qtyRemaining} kg` },
-                ].map(({ label, value }) => (
-                  <div key={label} className="p-3 rounded-lg" style={{ background: 'var(--background)' }}>
-                    <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>{label}</div>
-                    <div style={{ fontSize: 15, fontWeight: 700 }}>{value}</div>
+
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+                <div className="p-3 rounded" style={{ background: 'var(--background)' }}>
+                  <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Initial Qty</div>
+                  <div style={{ fontSize: 16, fontWeight: 700 }}>
+                    {selectedBatch.qtyInitial} {selectedBatch.unit}
                   </div>
-                ))}
+                </div>
+                <div className="p-3 rounded" style={{ background: 'var(--background)' }}>
+                  <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Remaining</div>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: '#166534' }}>
+                    {selectedBatch.qtyRemaining} {selectedBatch.unit}
+                  </div>
+                </div>
+                <div className="p-3 rounded" style={{ background: 'var(--background)' }}>
+                  <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Allocated to Hounslow</div>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--primary)' }}>
+                    {selectedBatch.qtyAllocatedToHounslow} units
+                  </div>
+                </div>
+                <div className="p-3 rounded" style={{ background: 'var(--background)' }}>
+                  <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Hounslow Waste Events</div>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: selectedBatch.hounslowWaste.length > 0 ? '#991B1B' : 'var(--foreground)' }}>
+                    {selectedBatch.hounslowWaste.length}
+                  </div>
+                </div>
               </div>
-              <div className="mt-3 grid grid-cols-2 gap-3">
-                <div>
-                  <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Supplier / Source: </span>
-                  <span style={{ fontSize: 12 }}>{selectedBatch.supplier}</span>
+
+              {selectedBatch.hounslowOrders.length > 0 && (
+                <div className="mb-2">
+                  <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--muted-foreground)', marginBottom: 6 }}>
+                    Hounslow Orders Using Batch {selectedBatch.batchCode}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedBatch.hounslowOrders.map((ord, idx) => (
+                      <Link
+                        key={`${ord.orderId}-${idx}`}
+                        href={`/product-journey?order=${encodeURIComponent(ord.orderId)}`}
+                        className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-mono"
+                        style={{ background: '#FEE2E2', color: '#991B1B', textDecoration: 'none' }}
+                      >
+                        {ord.orderId} ({ord.quantity}) <ExternalLink size={10} />
+                      </Link>
+                    ))}
+                  </div>
                 </div>
-                <div>
-                  <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Supplier Lot: </span>
-                  <span style={{ fontSize: 12, fontFamily: 'monospace' }}>{selectedBatch.supplierLot}</span>
-                </div>
-                <div>
-                  <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Affected Locations: </span>
-                  <span style={{ fontSize: 12 }}>{selectedBatch.affectedLocations.join(', ')}</span>
-                </div>
-                <div>
-                  <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Related Orders: </span>
-                  <span style={{ fontSize: 12, fontFamily: 'monospace' }}>{selectedBatch.relatedOrders.join(', ')}</span>
-                </div>
-              </div>
+              )}
             </div>
 
-            {/* Genealogy Timeline */}
+            {/* Traceability Timeline */}
             <div className="card">
-              <h3 style={{ fontSize: 14, fontWeight: 600, marginBottom: 16 }}>Batch Journey Timeline</h3>
-              <div className="relative">
+              <h3 style={{ fontSize: 14, fontWeight: 700, marginBottom: 14 }}>
+                End-to-End Traceability Chain
+              </h3>
+              <div className="space-y-3">
                 {selectedBatch.nodes.map((node, idx) => (
-                  <div key={node.id} className="flex gap-4 mb-4 relative">
-                    {/* Line */}
-                    {idx < selectedBatch.nodes.length - 1 && (
-                      <div className="absolute left-5 top-8 bottom-0 w-px" style={{ background: 'var(--border)' }} />
-                    )}
-                    {/* Icon */}
-                    <div className="shrink-0 w-10 h-10 rounded-full flex items-center justify-center z-10" style={{ background: typeColors[node.type] + '22', color: typeColors[node.type], border: `2px solid ${typeColors[node.type]}` }}>
-                      {typeIcons[node.type]}
-                    </div>
-                    {/* Content */}
-                    <div className="flex-1 pb-2">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span style={{ fontSize: 13, fontWeight: 600 }}>{node.label}</span>
-                        {node.status === 'warning' && <span style={{ fontSize: 10, color: '#92400E', background: '#FEF9C3', padding: '1px 6px', borderRadius: 3 }}>⚠ Warning</span>}
-                        {node.status === 'quarantined' && <span style={{ fontSize: 10, color: '#991B1B', background: '#FEE2E2', padding: '1px 6px', borderRadius: 3 }}>Quarantined</span>}
+                  <div key={node.id} className="flex items-start gap-3">
+                    <div className="flex flex-col items-center">
+                      <div
+                        className="rounded-full flex items-center justify-center text-white shrink-0"
+                        style={{ width: 28, height: 28, background: typeColors[node.type] ?? '#6B7280' }}
+                      >
+                        {typeIcons[node.type]}
                       </div>
-                      <div style={{ fontSize: 12, color: 'var(--muted-foreground)', marginTop: 2 }}>{node.detail}</div>
-                      <div className="flex gap-4 mt-1">
+                      {idx < selectedBatch.nodes.length - 1 && (
+                        <div style={{ width: 2, height: 24, background: 'var(--border)', marginTop: 4 }} />
+                      )}
+                    </div>
+                    <div className="flex-1 pb-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span style={{ fontSize: 13, fontWeight: 600 }}>{node.label}</span>
                         <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>{node.date}</span>
-                        <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>{node.location}</span>
-                        <span style={{ fontSize: 11, fontWeight: 600 }}>{node.quantity}</span>
+                      </div>
+                      <p style={{ fontSize: 12, color: 'var(--muted-foreground)', marginTop: 2 }}>{node.detail}</p>
+                      <div className="flex items-center gap-3 mt-1 flex-wrap" style={{ fontSize: 11 }}>
+                        <span style={{ fontWeight: 600 }}>{node.quantity}</span>
+                        <span style={{ color: 'var(--muted-foreground)' }}>{node.location}</span>
+                        {node.refCode && (
+                          <span style={{ fontFamily: 'monospace', color: 'var(--primary)' }}>Ref: {node.refCode}</span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -277,27 +391,55 @@ export default function BatchGenealogyPage() {
               </div>
             </div>
 
-            {/* Mock Recall */}
-            <div className="card" style={{ border: '1px solid #FCA5A5' }}>
-              <div className="flex items-center gap-2 mb-3">
-                <AlertTriangle size={16} style={{ color: '#991B1B' }} />
-                <h3 style={{ fontSize: 14, fontWeight: 600, color: '#991B1B' }}>Recall Workflow</h3>
+            {/* Ingredients / Packing Breakdown for Production Batches */}
+            {selectedBatch.ingredientsUsed.length > 0 && (
+              <div className="card p-0 overflow-hidden">
+                <div className="px-4 py-3 border-b" style={{ borderColor: 'var(--border)' }}>
+                  <h3 style={{ fontSize: 13.5, fontWeight: 700 }}>
+                    Raw Ingredients &amp; GRN Lots Consumed ({selectedBatch.ingredientsUsed.length})
+                  </h3>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Ingredient</th>
+                        <th>Required</th>
+                        <th>Issued</th>
+                        <th>GRN / Raw Batch Lots</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {selectedBatch.ingredientsUsed.map((ing, i) => (
+                        <tr key={`${ing.itemId}-${i}`}>
+                          <td style={{ fontSize: 12.5, fontWeight: 600 }}>{ing.itemName}</td>
+                          <td style={{ fontSize: 12 }}>{ing.requiredQty} {ing.unitType}</td>
+                          <td style={{ fontSize: 12 }}>{ing.issuedQty} {ing.unitType}</td>
+                          <td style={{ fontSize: 11.5, fontFamily: 'monospace' }}>
+                            {ing.grnBatchNumbers.length > 0 ? ing.grnBatchNumbers.join(', ') : '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
-              <p style={{ fontSize: 12, color: 'var(--muted-foreground)', marginBottom: 12 }}>
-                If this batch is suspect, initiate a recall to quarantine remaining stock and identify affected orders.
-              </p>
-              <div className="flex gap-2">
-                <button className="btn-secondary" style={{ padding: '8px 14px', fontSize: 12, borderColor: '#FCA5A5', color: '#991B1B' }}>
-                  Quarantine Remaining Stock
-                </button>
-                <button className="btn-secondary" style={{ padding: '8px 14px', fontSize: 12 }}>
-                  Export Recall Report
-                </button>
-              </div>
-            </div>
+            )}
+          </div>
+        ) : (
+          <div className="lg:col-span-2 card flex items-center justify-center p-12" style={{ color: 'var(--muted-foreground)', fontSize: 13 }}>
+            Select a batch on the left to inspect its full genealogy.
           </div>
         )}
       </div>
     </AppLayout>
+  );
+}
+
+export default function BatchGenealogyPage() {
+  return (
+    <Suspense fallback={<AppLayout><div className="p-8 text-sm">Loading batch genealogy…</div></AppLayout>}>
+      <BatchGenealogyInner />
+    </Suspense>
   );
 }

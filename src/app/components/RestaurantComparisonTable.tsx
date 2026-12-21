@@ -1,183 +1,151 @@
 'use client';
 
 import React from 'react';
-import StatusBadge from '@/components/ui/StatusBadge';
-import { useScopedRestaurant, NEW_RESTAURANTS } from '@/contexts/AuthContext';
-
-const baseRestaurants = [
-  {
-    id: 'rest-hounslow',
-    name: 'Hounslow',
-    todaySales: '£1,248',
-    foodCostPct: 31.4,
-    grossMargin: '68.6%',
-    stockVal: '£1,842',
-    wastage: '£34.20',
-    nearExpiry: 3,
-    unmapped: 5,
-    status: 'alert' as const,
-    closingStatus: 'Open',
-  },
-  {
-    id: 'rest-reading',
-    name: 'Reading',
-    todaySales: '£892',
-    foodCostPct: 29.8,
-    grossMargin: '70.2%',
-    stockVal: '£1,104',
-    wastage: '£21.80',
-    nearExpiry: 2,
-    unmapped: 3,
-    status: 'completed' as const,
-    closingStatus: 'Open',
-  },
-  {
-    id: 'rest-dartford',
-    name: 'Dartford',
-    todaySales: '£648',
-    foodCostPct: 33.2,
-    grossMargin: '66.8%',
-    stockVal: '£982',
-    wastage: '£18.40',
-    nearExpiry: 1,
-    unmapped: 2,
-    status: 'alert' as const,
-    closingStatus: 'Open',
-  },
-  {
-    id: 'rest-leicester',
-    name: 'Leicester',
-    todaySales: '£460',
-    foodCostPct: 30.1,
-    grossMargin: '69.9%',
-    stockVal: '£893',
-    wastage: '£13.00',
-    nearExpiry: 1,
-    unmapped: 2,
-    status: 'completed' as const,
-    closingStatus: 'Open',
-  },
-];
-
-const restaurants = [
-  ...baseRestaurants,
-  ...NEW_RESTAURANTS.map((r) => ({
-    id: `rest-${r.code.toLowerCase()}`,
-    name: r.name as string,
-    todaySales: `£${Math.round(1248 * r.scale).toLocaleString('en-GB')}`,
-    foodCostPct: r.foodCostPct,
-    grossMargin: `${(100 - r.foodCostPct).toFixed(1)}%`,
-    stockVal: `£${Math.round(1842 * r.scale).toLocaleString('en-GB')}`,
-    wastage: `£${(34.2 * r.scale).toFixed(2)}`,
-    nearExpiry: 2,
-    unmapped: 3,
-    status: (r.foodCostPct > 31 ? 'alert' : 'completed') as 'alert' | 'completed',
-    closingStatus: 'Open',
-  })),
-];
+import Link from 'next/link';
+import { useAuth } from '@/contexts/AuthContext';
+import { useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
 
 export default function RestaurantComparisonTable() {
-  const scope = useScopedRestaurant();
-  const rows = scope ? restaurants.filter((r) => r.name === scope) : restaurants;
+  const { selectedRestaurantId, setSelectedRestaurantId, lockedRestaurant } = useAuth();
+  const { data, loading } = useHounslowTracking();
+  const showComparison = selectedRestaurantId === 'all' && !lockedRestaurant;
+  const comparisons = data?.restaurantComparison ?? [];
+  const recentOrders = (data?.orders ?? []).slice(0, 8);
+
+  if (showComparison) {
+    return (
+      <div className="card-elevated" style={{ padding: 20 }}>
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="section-header">All Restaurants Live Summary ({comparisons.length})</h2>
+          <Link href="/consolidated-invoices" style={{ fontSize: 12, color: 'var(--primary)', fontWeight: 500, textDecoration: 'none' }}>
+            Consolidated statements →
+          </Link>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Restaurant</th>
+                <th>Orders</th>
+                <th>Total Sales</th>
+                <th>Wastage</th>
+                <th>Tracked Lines</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading && comparisons.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="text-center py-6" style={{ color: 'var(--muted-foreground)' }}>
+                    Loading restaurants…
+                  </td>
+                </tr>
+              ) : (
+                comparisons.map((r) => (
+                  <tr key={r.id}>
+                    <td style={{ fontWeight: 600 }}>{r.name}</td>
+                    <td>{r.ordersCount}</td>
+                    <td style={{ fontWeight: 700 }}>£{r.totalSales.toFixed(2)}</td>
+                    <td style={{ color: r.wastageValue > 0 ? '#991B1B' : 'var(--muted-foreground)' }}>
+                      £{r.wastageValue.toFixed(2)} ({r.wastageCount})
+                    </td>
+                    <td>
+                      <span style={{ color: '#166534', fontWeight: 600 }}>{r.trackedLines}</span>
+                      {r.deficitLines > 0 && (
+                        <span style={{ color: '#991B1B', fontSize: 11, marginLeft: 6 }}>
+                          ({r.deficitLines} deficit)
+                        </span>
+                      )}
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ padding: '4px 10px', fontSize: 11.5 }}
+                        onClick={() => setSelectedRestaurantId(r.id)}
+                      >
+                        Focus
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="card-elevated" style={{ padding: 20 }}>
       <div className="flex items-center justify-between mb-4">
-        <h2 className="section-header">{scope ? `${scope} Performance` : 'Restaurant Comparison'}</h2>
-        <span style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>Today · 11 Oct 2026</span>
+        <h2 className="section-header">Recent Orders &amp; Batch Codes · {data?.restaurant.name ?? ''}</h2>
+        <Link href="/invoices" style={{ fontSize: 12, color: 'var(--primary)', fontWeight: 500, textDecoration: 'none' }}>
+          All invoices →
+        </Link>
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full" style={{ borderCollapse: 'separate', borderSpacing: 0 }}>
+        <table className="data-table">
           <thead>
             <tr>
-              {[
-                'Location',
-                "Today's Sales",
-                'Food Cost %',
-                'Gross Margin',
-                'Stock Value',
-                'Wastage',
-                'Near Expiry',
-                'Unmapped',
-                'Status',
-              ].map((h) => (
-                <th
-                  key={`rct-header-${h}`}
-                  className="text-left label-text pb-3"
-                  style={{ fontSize: 11, paddingRight: 16, whiteSpace: 'nowrap', borderBottom: '1px solid var(--border)' }}
-                >
-                  {h}
-                </th>
-              ))}
+              <th>Order ID</th>
+              <th>Date</th>
+              <th>Items</th>
+              <th>Total</th>
+              <th>Batch Codes</th>
+              <th>Status</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map((r, idx) => (
-              <tr
-                key={r.id}
-                className="table-row-hover"
-                style={{ borderBottom: idx < rows.length - 1 ? '1px solid var(--border)' : 'none' }}
-              >
-                <td className="py-3 pr-4">
-                  <span className="font-semibold" style={{ fontSize: 13.5, color: 'var(--foreground)' }}>
-                    {r.name}
-                  </span>
-                </td>
-                <td className="py-3 pr-4 tabular-nums" style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--foreground)' }}>
-                  {r.todaySales}
-                </td>
-                <td className="py-3 pr-4">
-                  <span
-                    className="font-bold tabular-nums"
-                    style={{
-                      fontSize: 13.5,
-                      color: r.foodCostPct > 31 ? '#991B1B' : r.foodCostPct > 30 ? '#92400E' : '#166534',
-                    }}
-                  >
-                    {r.foodCostPct}%
-                  </span>
-                </td>
-                <td className="py-3 pr-4 tabular-nums" style={{ fontSize: 13.5, color: 'var(--foreground)' }}>
-                  {r.grossMargin}
-                </td>
-                <td className="py-3 pr-4 tabular-nums" style={{ fontSize: 13.5, color: 'var(--foreground)' }}>
-                  {r.stockVal}
-                </td>
-                <td className="py-3 pr-4 tabular-nums" style={{ fontSize: 13.5, color: '#991B1B', fontWeight: 500 }}>
-                  {r.wastage}
-                </td>
-                <td className="py-3 pr-4">
-                  <span
-                    className="rounded-full px-2 py-0.5 text-xs font-semibold"
-                    style={{
-                      background: r.nearExpiry > 2 ? '#FEE2E2' : '#FEF3C7',
-                      color: r.nearExpiry > 2 ? '#991B1B' : '#92400E',
-                      fontSize: 11,
-                    }}
-                  >
-                    {r.nearExpiry} batches
-                  </span>
-                </td>
-                <td className="py-3 pr-4">
-                  <span
-                    className="rounded-full px-2 py-0.5 text-xs font-semibold"
-                    style={{
-                      background: r.unmapped > 3 ? '#FEE2E2' : '#FEF3C7',
-                      color: r.unmapped > 3 ? '#991B1B' : '#92400E',
-                      fontSize: 11,
-                    }}
-                  >
-                    {r.unmapped} items
-                  </span>
-                </td>
-                <td className="py-3">
-                  <StatusBadge
-                    variant={r.foodCostPct > 31 ? 'alert' : 'completed'}
-                    label={r.foodCostPct > 31 ? 'Above Target' : 'On Target'}
-                    dot
-                  />
+            {loading && recentOrders.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="text-center py-6" style={{ color: 'var(--muted-foreground)' }}>
+                  Loading orders…
                 </td>
               </tr>
-            ))}
+            ) : recentOrders.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="text-center py-6" style={{ color: 'var(--muted-foreground)' }}>
+                  No orders found.
+                </td>
+              </tr>
+            ) : (
+              recentOrders.map((ord) => (
+                <tr key={ord.id}>
+                  <td className="font-mono font-semibold" style={{ fontSize: 12 }}>
+                    <Link href={`/product-journey?order=${encodeURIComponent(ord.id)}`} style={{ color: 'var(--primary)', textDecoration: 'none' }}>
+                      {ord.id}
+                    </Link>
+                  </td>
+                  <td style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>{ord.createdAt.slice(0, 10)}</td>
+                  <td style={{ fontSize: 12 }}>{ord.items.length}</td>
+                  <td style={{ fontSize: 12.5, fontWeight: 700 }}>£{ord.totalPrice.toFixed(2)}</td>
+                  <td>
+                    <div className="flex flex-wrap gap-1">
+                      {ord.batchCodes.slice(0, 3).map((code) => (
+                        <Link
+                          key={code}
+                          href={`/batch-genealogy?batch=${encodeURIComponent(code)}`}
+                          className="rounded px-1.5 py-0.5 text-[11px] font-mono font-semibold"
+                          style={{
+                            background: code.startsWith('DEFICIT-') ? '#FEE2E2' : '#DCFCE7',
+                            color: code.startsWith('DEFICIT-') ? '#991B1B' : '#166534',
+                            textDecoration: 'none',
+                          }}
+                        >
+                          {code}
+                        </Link>
+                      ))}
+                      {ord.batchCodes.length === 0 && (
+                        <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>—</span>
+                      )}
+                    </div>
+                  </td>
+                  <td style={{ fontSize: 12, textTransform: 'capitalize' }}>{ord.orderStatus}</td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>

@@ -3,46 +3,48 @@
 import React, { useState } from 'react';
 import { Search, Bell, ChevronDown, MapPin, RefreshCw, Lock, LogOut } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useAuth, NEW_RESTAURANTS } from '@/contexts/AuthContext';
+import { useAuth } from '@/contexts/AuthContext';
+import { useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
 
 interface TopbarProps {
   sidebarCollapsed: boolean;
 }
 
-const locations = [
-  { id: 'loc-all', label: 'All Locations' },
-  { id: 'loc-central', label: 'Central Kitchen' },
-  { id: 'loc-hounslow', label: 'Hounslow' },
-  { id: 'loc-reading', label: 'Reading' },
-  { id: 'loc-dartford', label: 'Dartford' },
-  { id: 'loc-leicester', label: 'Leicester' },
-  ...NEW_RESTAURANTS.map((r) => ({ id: `loc-${r.code.toLowerCase()}`, label: r.name as string })),
-];
-
 export default function Topbar({ sidebarCollapsed }: TopbarProps) {
   const router = useRouter();
-  const { user, lockedRestaurant, logout } = useAuth();
-  const [selectedLocation, setSelectedLocation] = useState('loc-all');
+  const { user, lockedRestaurant, selectedRestaurantId, setSelectedRestaurantId, logout } = useAuth();
+  const { data: trackingData, loading: trackingLoading, refresh: refreshTracking } = useHounslowTracking();
   const [locationOpen, setLocationOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [userOpen, setUserOpen] = useState(false);
+  const [quickSearch, setQuickSearch] = useState('');
+
+  const restaurantList = trackingData?.restaurants ?? [];
+  const locations = [
+    { id: 'all', label: 'All Restaurants' },
+    ...restaurantList.map((r) => ({ id: r.id, label: r.name })),
+  ];
 
   const selectedLabel = lockedRestaurant
-    ? (NEW_RESTAURANTS.some((r) => r.name === lockedRestaurant) ? lockedRestaurant : `Madras Flavours ${lockedRestaurant}`)
-    : locations.find((l) => l.id === selectedLocation)?.label ?? 'All Locations';
+    ? lockedRestaurant
+    : locations.find((l) => l.id === selectedRestaurantId)?.label ??
+      (selectedRestaurantId === 'all' ? 'All Restaurants' : trackingData?.restaurant.name ?? 'All Restaurants');
 
-  const handleLogout = () => {
-    logout();
-    router.push('/sign-up-login-screen');
+  const handleLogout = async () => {
+    await logout();
+    router.replace('/sign-up-login-screen');
   };
 
-  const notifications = [
-    { id: 'notif-001', type: 'alert', message: '3 batches expiring within 24 hours', time: '2m ago' },
-    { id: 'notif-002', type: 'warning', message: 'Dosa batter stock low at Hounslow (1.2 kg)', time: '8m ago' },
-    { id: 'notif-003', type: 'info', message: 'Dispatch #DSP-0041 delivered to Reading', time: '15m ago' },
-    { id: 'notif-004', type: 'alert', message: 'GRN #GRN-0089 has a quantity discrepancy', time: '23m ago' },
-    { id: 'notif-005', type: 'info', message: 'Production batch #PB-2024-0112 completed', time: '41m ago' },
-  ];
+  const notifications = (trackingData?.alerts ?? []).slice(0, 6).map((a) => ({
+    id: a.id,
+    type: a.severity === 'critical' ? 'alert' : 'warning',
+    message: `${a.title} · ${a.detail}`,
+    time: a.refCode || 'Live',
+  }));
+
+  const syncedLabel = trackingData?.fetchedAt
+    ? new Date(trackingData.fetchedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+    : 'Syncing…';
 
   const notifTypeColor = (type: string) => {
     if (type === 'alert') return 'bg-red-500';
@@ -63,16 +65,16 @@ export default function Topbar({ sidebarCollapsed }: TopbarProps) {
         transition: 'left 300ms ease',
       }}
     >
-      {/* Location Selector */}
+      {/* Restaurant Selector */}
       <div className="relative">
         {lockedRestaurant ? (
           <div
             className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium"
             style={{ borderColor: 'var(--border)', color: 'var(--foreground)', fontSize: 13, background: 'var(--muted)' }}
-            title="Your account is limited to this restaurant"
+            title="Your account is scoped to this restaurant"
           >
             <MapPin size={14} style={{ color: 'var(--primary)' }} />
-            <span>{selectedLabel}</span>
+            <span className="max-w-[200px] truncate">{selectedLabel}</span>
             <Lock size={12} style={{ color: 'var(--muted-foreground)' }} />
           </div>
         ) : (
@@ -82,29 +84,33 @@ export default function Topbar({ sidebarCollapsed }: TopbarProps) {
             style={{ borderColor: 'var(--border)', color: 'var(--foreground)', fontSize: 13 }}
           >
             <MapPin size={14} style={{ color: 'var(--primary)' }} />
-            <span>{selectedLabel}</span>
+            <span className="max-w-[220px] truncate">{selectedLabel}</span>
             <ChevronDown size={13} style={{ color: 'var(--muted-foreground)' }} />
           </button>
         )}
         {locationOpen && !lockedRestaurant && (
           <div
-            className="absolute top-full left-0 mt-1 rounded-lg border shadow-lg z-50 animate-fade-in"
+            className="absolute top-full left-0 mt-1 rounded-lg border shadow-lg z-50 animate-fade-in overflow-y-auto"
             style={{
               background: 'var(--card)',
               borderColor: 'var(--border)',
-              minWidth: 180,
-              boxShadow: '0 4px 16px rgba(0,0,0,0.1)',
+              minWidth: 250,
+              maxHeight: 360,
+              boxShadow: '0 4px 16px rgba(0,0,0,0.12)',
             }}
           >
             {locations.map((loc) => (
               <button
                 key={loc.id}
-                onClick={() => { setSelectedLocation(loc.id); setLocationOpen(false); }}
+                onClick={() => {
+                  setSelectedRestaurantId(loc.id);
+                  setLocationOpen(false);
+                }}
                 className="w-full text-left px-4 py-2.5 text-sm transition-colors hover:bg-muted"
                 style={{
                   fontSize: 13,
-                  color: selectedLocation === loc.id ? 'var(--primary)' : 'var(--foreground)',
-                  fontWeight: selectedLocation === loc.id ? 600 : 400,
+                  color: selectedRestaurantId === loc.id ? 'var(--primary)' : 'var(--foreground)',
+                  fontWeight: selectedRestaurantId === loc.id ? 600 : 400,
                 }}
               >
                 {loc.label}
@@ -124,7 +130,14 @@ export default function Topbar({ sidebarCollapsed }: TopbarProps) {
           />
           <input
             type="text"
-            placeholder="Search batches, orders, ingredients… (⌘K)"
+            placeholder="Search batch code (e.g. 26351) and press Enter…"
+            value={quickSearch}
+            onChange={(e) => setQuickSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && quickSearch.trim()) {
+                router.push(`/batch-genealogy?batch=${encodeURIComponent(quickSearch.trim())}`);
+              }
+            }}
             className="w-full rounded-lg border py-2 pl-9 pr-4 text-sm"
             style={{
               borderColor: 'var(--border)',
@@ -138,14 +151,16 @@ export default function Topbar({ sidebarCollapsed }: TopbarProps) {
       </div>
 
       <div className="ml-auto flex items-center gap-2">
-        {/* Date */}
-        <div
-          className="hidden md:flex items-center gap-1 text-sm rounded-lg border px-3 py-2"
-          style={{ borderColor: 'var(--border)', color: 'var(--muted-foreground)', fontSize: 12 }}
+        <button
+          type="button"
+          onClick={() => void refreshTracking()}
+          className="hidden md:flex items-center gap-1.5 text-sm rounded-lg border px-3 py-2 cursor-pointer transition-colors hover:bg-muted"
+          style={{ borderColor: 'var(--border)', color: 'var(--muted-foreground)', fontSize: 12, background: 'transparent' }}
+          title="Refresh live tracking data"
         >
-          <RefreshCw size={12} />
-          <span>11 Oct 2026 · 06:18</span>
-        </div>
+          <RefreshCw size={12} className={trackingLoading ? 'animate-spin' : ''} />
+          <span>Synced {syncedLabel}</span>
+        </button>
 
         {/* Notifications */}
         <div className="relative">
@@ -155,12 +170,14 @@ export default function Topbar({ sidebarCollapsed }: TopbarProps) {
             aria-label="Notifications"
           >
             <Bell size={18} style={{ color: 'var(--foreground)' }} />
-            <span
-              className="absolute top-1 right-1 rounded-full bg-primary text-white font-bold"
-              style={{ width: 14, height: 14, fontSize: 9, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-            >
-              4
-            </span>
+            {notifications.length > 0 && (
+              <span
+                className="absolute top-1 right-1 rounded-full bg-primary text-white font-bold"
+                style={{ width: 14, height: 14, fontSize: 9, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+              >
+                {notifications.length}
+              </span>
+            )}
           </button>
           {notifOpen && (
             <div
@@ -172,39 +189,28 @@ export default function Topbar({ sidebarCollapsed }: TopbarProps) {
                 boxShadow: '0 4px 20px rgba(0,0,0,0.12)',
               }}
             >
-              <div
-                className="flex items-center justify-between px-4 py-3 border-b"
-                style={{ borderColor: 'var(--border)' }}
-              >
+              <div className="flex items-center justify-between px-4 py-3 border-b" style={{ borderColor: 'var(--border)' }}>
                 <span className="font-semibold" style={{ fontSize: 13 }}>Notifications</span>
-                <span
-                  className="text-xs font-medium cursor-pointer"
-                  style={{ color: 'var(--primary)', fontSize: 12 }}
-                >
-                  Mark all read
-                </span>
               </div>
-              {notifications.map((n) => (
-                <div
-                  key={n.id}
-                  className="flex items-start gap-3 px-4 py-3 border-b transition-colors hover:bg-muted cursor-pointer"
-                  style={{ borderColor: 'var(--border)' }}
-                >
-                  <div
-                    className={`mt-1 rounded-full shrink-0 ${notifTypeColor(n.type)}`}
-                    style={{ width: 7, height: 7 }}
-                  />
-                  <div className="flex-1 min-w-0">
-                    <p style={{ fontSize: 12.5, color: 'var(--foreground)', lineHeight: 1.4 }}>{n.message}</p>
-                    <p style={{ fontSize: 11, color: 'var(--muted-foreground)', marginTop: 2 }}>{n.time}</p>
-                  </div>
+              {notifications.length === 0 ? (
+                <div className="px-4 py-6 text-center text-xs" style={{ color: 'var(--muted-foreground)' }}>
+                  No active alerts
                 </div>
-              ))}
-              <div className="px-4 py-2.5">
-                <span className="text-xs font-medium cursor-pointer" style={{ color: 'var(--primary)', fontSize: 12 }}>
-                  View all notifications →
-                </span>
-              </div>
+              ) : (
+                notifications.map((n) => (
+                  <div
+                    key={n.id}
+                    className="flex items-start gap-3 px-4 py-3 border-b transition-colors hover:bg-muted"
+                    style={{ borderColor: 'var(--border)' }}
+                  >
+                    <div className={`mt-1 rounded-full shrink-0 ${notifTypeColor(n.type)}`} style={{ width: 7, height: 7 }} />
+                    <div className="flex-1 min-w-0">
+                      <p style={{ fontSize: 12.5, color: 'var(--foreground)', lineHeight: 1.4 }}>{n.message}</p>
+                      <p style={{ fontSize: 11, color: 'var(--muted-foreground)', marginTop: 2 }}>{n.time}</p>
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           )}
         </div>
@@ -219,14 +225,14 @@ export default function Topbar({ sidebarCollapsed }: TopbarProps) {
               className="rounded-full flex items-center justify-center font-bold text-white"
               style={{ width: 30, height: 30, background: user?.color ?? 'var(--primary)', fontSize: 12 }}
             >
-              {user?.initials ?? 'RK'}
+              {user?.initials ?? 'MF'}
             </div>
             <div className="hidden md:block text-left">
               <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--foreground)', lineHeight: 1.2 }}>
-                {user?.name ?? 'Ravi Kumar'}
+                {user?.name ?? 'User'}
               </div>
               <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>
-                {user ? (lockedRestaurant ? `${user.role} · ${lockedRestaurant}` : user.role) : 'Kitchen Manager'}
+                {user ? (lockedRestaurant ? `${user.role} · ${lockedRestaurant}` : user.role) : ''}
               </div>
             </div>
             <ChevronDown size={13} style={{ color: 'var(--muted-foreground)' }} />
@@ -234,11 +240,12 @@ export default function Topbar({ sidebarCollapsed }: TopbarProps) {
           {userOpen && (
             <div
               className="absolute top-full right-0 mt-1 rounded-lg border shadow-lg z-50 animate-fade-in"
-              style={{ background: 'var(--card)', borderColor: 'var(--border)', minWidth: 200, boxShadow: '0 4px 16px rgba(0,0,0,0.1)' }}
+              style={{ background: 'var(--card)', borderColor: 'var(--border)', minWidth: 220, boxShadow: '0 4px 16px rgba(0,0,0,0.1)' }}
             >
               <div className="px-4 py-3 border-b" style={{ borderColor: 'var(--border)' }}>
-                <div style={{ fontSize: 12.5, fontWeight: 600 }}>{user?.name ?? 'Guest'}</div>
-                <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>{user?.email}</div>
+                <div style={{ fontSize: 12.5, fontWeight: 600 }}>{user?.name}</div>
+                <div className="truncate" style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>{user?.email}</div>
+                <div style={{ fontSize: 10.5, color: 'var(--primary)', marginTop: 2 }}>{user?.role}</div>
               </div>
               <button
                 onClick={handleLogout}
@@ -252,7 +259,6 @@ export default function Topbar({ sidebarCollapsed }: TopbarProps) {
         </div>
       </div>
 
-      {/* Click outside */}
       {(locationOpen || notifOpen || userOpen) && (
         <div
           className="fixed inset-0 z-40"

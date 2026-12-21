@@ -1,106 +1,115 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import AppLayout from '@/components/AppLayout';
-import { Users, Plus, Search, Edit, Trash2, CheckCircle, XCircle } from 'lucide-react';
-import { useScopedRestaurant, NEW_RESTAURANTS } from '@/contexts/AuthContext';
+import { Search, CheckCircle, XCircle, RefreshCw } from 'lucide-react';
 
-interface User {
+interface LiveUserRow {
   id: string;
   name: string;
   email: string;
   role: string;
   location: string;
-  status: 'active' | 'inactive' | 'suspended';
-  lastLogin: string;
-  createdAt: string;
+  status: 'active' | 'inactive';
+  source: string;
 }
 
-const baseUsersData: User[] = [
-  { id: 'USR-001', name: 'Rajesh Kumar', email: 'owner@madrasflavours.co.uk', role: 'Business Owner / MD', location: 'All Locations', status: 'active', lastLogin: '2026-10-11 06:30', createdAt: '2026-01-01' },
-  { id: 'USR-002', name: 'Priya Sharma', email: 'kitchen@madrasflavours.co.uk', role: 'Central Kitchen Manager', location: 'Central Kitchen', status: 'active', lastLogin: '2026-10-11 05:45', createdAt: '2026-01-15' },
-  { id: 'USR-003', name: 'Anita Menon', email: 'hounslow@madrasflavours.co.uk', role: 'Restaurant Manager', location: 'Hounslow', status: 'active', lastLogin: '2026-10-11 07:00', createdAt: '2026-02-01' },
-  { id: 'USR-004', name: 'Vikram Nair', email: 'finance@madrasflavours.co.uk', role: 'Finance / Auditor', location: 'All Locations', status: 'active', lastLogin: '2026-10-10 17:30', createdAt: '2026-02-15' },
-  { id: 'USR-005', name: 'Suresh Pillai', email: 'reading@madrasflavours.co.uk', role: 'Restaurant Manager', location: 'Reading', status: 'active', lastLogin: '2026-10-11 08:00', createdAt: '2026-03-01' },
-  { id: 'USR-006', name: 'Meena Lakshmi', email: 'leicester@madrasflavours.co.uk', role: 'Restaurant Manager', location: 'Leicester', status: 'active', lastLogin: '2026-10-11 09:15', createdAt: '2026-04-01' },
-  { id: 'USR-007', name: 'Kumar Rajan', email: 'dartford@madrasflavours.co.uk', role: 'Restaurant Manager', location: 'Dartford', status: 'active', lastLogin: '2026-10-10 22:00', createdAt: '2026-03-15' },
-  { id: 'USR-008', name: 'Ravi Krishnan', email: 'ravi@madrasflavours.co.uk', role: 'Central Kitchen Staff', location: 'Central Kitchen', status: 'inactive', lastLogin: '2026-10-05 14:00', createdAt: '2026-05-01' },
-];
-
-const newUsersData: User[] = NEW_RESTAURANTS.map((r, i) => ({
-  id: `USR-${String(9 + i).padStart(3, '0')}`,
-  name: r.managerName,
-  email: r.email,
-  role: 'Restaurant Manager',
-  location: r.name,
-  status: 'active' as const,
-  lastLogin: `2026-10-11 0${6 + (i % 4)}:${String(10 + i * 5).padStart(2, '0')}`,
-  createdAt: '2026-10-01',
-}));
-
-const allUsersData: User[] = [...baseUsersData, ...newUsersData];
-
 const roles = [
-  { name: 'SaaS Super Admin', permissions: ['All system access', 'Tenant management', 'Global settings'], color: '#991B1B' },
-  { name: 'Business Owner / MD', permissions: ['All locations view', 'Financial reports', 'User management'], color: '#ED1C24' },
-  { name: 'Central Kitchen Manager', permissions: ['Recipes', 'Production', 'Dispatch', 'Ingredients'], color: '#168447' },
-  { name: 'Central Kitchen Staff', permissions: ['Production recording', 'Ingredient usage', 'Batch completion'], color: '#166534' },
-  { name: 'Restaurant Manager', permissions: ['GRN', 'Inventory', 'Wastage', 'Stocktake', 'Daily closing'], color: '#0EA5E9' },
-  { name: 'Restaurant Staff', permissions: ['Authorised stock ops', 'Wastage recording'], color: '#6366F1' },
-  { name: 'Finance / Auditor', permissions: ['Cost reports', 'Audit logs', 'Profitability', 'Read-only'], color: '#F9B233' },
-  { name: 'Read-only User', permissions: ['Authorised dashboards', 'Reports view only'], color: '#9CA3AF' },
+  {
+    name: 'SaaS Super Admin',
+    permissions: ['All modules', 'All restaurants + location switcher', 'Invoices & Consolidated Invoices', 'Recipe create/edit', 'Users & Settings'],
+    color: '#991B1B',
+  },
+  {
+    name: 'Central Kitchen Manager',
+    permissions: ['All restaurants view', 'Production Batches & Dispatch', 'Inventory & Recipes', 'Invoices & Batch Genealogy'],
+    color: '#168447',
+  },
+  {
+    name: 'Central Kitchen Staff',
+    permissions: ['Production Batches', 'Inventory', 'Wastage', 'Recipe Costing', 'Batch Genealogy'],
+    color: '#166534',
+  },
+  {
+    name: 'Restaurant Manager',
+    permissions: ['Locked to assigned restaurant', 'Orders & Goods Received', 'Invoices & Consolidated Invoices', 'Inventory, Wastage, Product Journey'],
+    color: '#0EA5E9',
+  },
 ];
-
-const statusColors: Record<string, { bg: string; text: string }> = {
-  active: { bg: '#DCFCE7', text: '#166534' },
-  inactive: { bg: '#F3F4F6', text: '#6B7280' },
-  suspended: { bg: '#FEE2E2', text: '#991B1B' },
-};
 
 export default function UsersPermissionsPage() {
-  const scope = useScopedRestaurant();
-  const usersData = scope ? allUsersData.filter((u) => u.location === scope) : allUsersData;
+  const [usersData, setUsersData] = useState<LiveUserRow[]>([]);
+  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('All');
   const [activeTab, setActiveTab] = useState<'users' | 'roles'>('users');
-  const [showAddUser, setShowAddUser] = useState(false);
 
-  const allRoles = ['All', ...Array.from(new Set(usersData.map(u => u.role)))];
-  const filtered = usersData.filter((u) => {
-    const matchSearch = !search || u.name.toLowerCase().includes(search.toLowerCase()) || u.email.toLowerCase().includes(search.toLowerCase());
-    const matchRole = roleFilter === 'All' || u.role === roleFilter;
-    return matchSearch && matchRole;
-  });
+  const fetchUsers = async () => {
+    setLoading(true);
+    try {
+      const res = await fetch('/api/users', { cache: 'no-store' });
+      if (res.ok) {
+        const body = (await res.json()) as { users?: LiveUserRow[] };
+        setUsersData(body.users ?? []);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void fetchUsers();
+  }, []);
+
+  const allRoles = useMemo(
+    () => ['All', ...Array.from(new Set(usersData.map((u) => u.role)))],
+    [usersData]
+  );
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return usersData.filter((u) => {
+      const matchSearch =
+        !q ||
+        u.name.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        u.location.toLowerCase().includes(q);
+      const matchRole = roleFilter === 'All' || u.role === roleFilter;
+      return matchSearch && matchRole;
+    });
+  }, [usersData, search, roleFilter]);
 
   return (
     <AppLayout>
       <div className="flex items-start justify-between mb-6 flex-wrap gap-4">
         <div>
-          <h1 className="page-title">Users & Permissions</h1>
+          <h1 className="page-title">Users &amp; Permissions</h1>
           <p style={{ fontSize: 13.5, color: 'var(--muted-foreground)', marginTop: 4 }}>
-            Manage user accounts, roles and access control across all locations
+            Live restaurant accounts, Central Kitchen logins, and role-based access rules
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <button className="btn-primary" style={{ padding: '8px 12px' }} onClick={() => setShowAddUser(true)}>
-            <Plus size={14} /> Add User
-          </button>
-        </div>
+        <button className="btn-secondary" style={{ padding: '8px 12px' }} onClick={() => void fetchUsers()}>
+          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Refresh
+        </button>
       </div>
 
       {/* Summary */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
         <div className="metric-card">
-          <p className="label-text">Total Users</p>
+          <p className="label-text">Total Accounts</p>
           <p className="metric-value">{usersData.length}</p>
         </div>
         <div className="metric-card">
           <p className="label-text">Active</p>
-          <p className="metric-value" style={{ color: '#166534' }}>{usersData.filter(u => u.status === 'active').length}</p>
+          <p className="metric-value" style={{ color: '#166534' }}>
+            {usersData.filter((u) => u.status === 'active').length}
+          </p>
         </div>
         <div className="metric-card">
-          <p className="label-text">Inactive</p>
-          <p className="metric-value" style={{ color: '#6B7280' }}>{usersData.filter(u => u.status === 'inactive').length}</p>
+          <p className="label-text">Restaurant Accounts</p>
+          <p className="metric-value" style={{ color: '#1E40AF' }}>
+            {usersData.filter((u) => u.role === 'Restaurant Manager').length}
+          </p>
         </div>
         <div className="metric-card">
           <p className="label-text">Roles Defined</p>
@@ -109,14 +118,27 @@ export default function UsersPermissionsPage() {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-1 mb-5 p-1 rounded-lg" style={{ background: 'var(--card)', width: 'fit-content', border: '1px solid var(--border)' }}>
+      <div
+        className="flex gap-1 mb-5 p-1 rounded-lg"
+        style={{ background: 'var(--card)', width: 'fit-content', border: '1px solid var(--border)' }}
+      >
         {(['users', 'roles'] as const).map((tab) => (
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
-            style={{ padding: '7px 18px', borderRadius: 6, fontSize: 13, fontWeight: 600, border: 'none', cursor: 'pointer', background: activeTab === tab ? 'var(--primary)' : 'transparent', color: activeTab === tab ? 'white' : 'var(--muted-foreground)', textTransform: 'capitalize' }}
+            style={{
+              padding: '7px 18px',
+              borderRadius: 6,
+              fontSize: 13,
+              fontWeight: 600,
+              border: 'none',
+              cursor: 'pointer',
+              background: activeTab === tab ? 'var(--primary)' : 'transparent',
+              color: activeTab === tab ? 'white' : 'var(--muted-foreground)',
+              textTransform: 'capitalize',
+            }}
           >
-            {tab === 'users' ? '👥 Users' : '🛡 Roles & Permissions'}
+            {tab === 'users' ? 'Users' : 'Roles & Permissions'}
           </button>
         ))}
       </div>
@@ -124,12 +146,24 @@ export default function UsersPermissionsPage() {
       {activeTab === 'users' && (
         <>
           <div className="card mb-5 flex flex-wrap gap-3 items-center">
-            <div className="relative flex-1 min-w-[180px]">
+            <div className="relative flex-1 min-w-[200px]">
               <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--muted-foreground)' }} />
-              <input className="input-field pl-8" placeholder="Search by name or email..." value={search} onChange={(e) => setSearch(e.target.value)} />
+              <input
+                className="input-field pl-9"
+                placeholder="Search by name, email, or restaurant..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
             </div>
-            <select className="input-field" style={{ width: 220 }} value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}>
-              {allRoles.map(r => <option key={r}>{r}</option>)}
+            <select
+              className="input-field"
+              style={{ width: 220 }}
+              value={roleFilter}
+              onChange={(e) => setRoleFilter(e.target.value)}
+            >
+              {allRoles.map((r) => (
+                <option key={r}>{r}</option>
+              ))}
             </select>
           </div>
 
@@ -138,38 +172,52 @@ export default function UsersPermissionsPage() {
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>User</th>
+                    <th>Account</th>
                     <th>Role</th>
-                    <th>Location</th>
+                    <th>Restaurant / Scope</th>
+                    <th>Source</th>
                     <th>Status</th>
-                    <th>Last Login</th>
-                    <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filtered.map((user) => (
-                    <tr key={user.id}>
-                      <td>
-                        <div style={{ fontSize: 13, fontWeight: 600 }}>{user.name}</div>
-                        <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>{user.email}</div>
-                      </td>
-                      <td style={{ fontSize: 12 }}>{user.role}</td>
-                      <td style={{ fontSize: 12 }}>{user.location}</td>
-                      <td>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 4, fontSize: 11, fontWeight: 600, background: statusColors[user.status].bg, color: statusColors[user.status].text, textTransform: 'capitalize' }}>
-                          {user.status === 'active' ? <CheckCircle size={10} /> : <XCircle size={10} />}
-                          {user.status}
-                        </span>
-                      </td>
-                      <td style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>{user.lastLogin}</td>
-                      <td>
-                        <div className="flex gap-1">
-                          <button className="btn-secondary" style={{ padding: '4px 8px', fontSize: 11 }}><Edit size={11} /></button>
-                          <button className="btn-secondary" style={{ padding: '4px 8px', fontSize: 11, color: '#991B1B' }}><Trash2 size={11} /></button>
-                        </div>
+                  {loading && usersData.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
+                        Loading accounts…
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    filtered.map((user) => (
+                      <tr key={user.id}>
+                        <td>
+                          <div style={{ fontSize: 13, fontWeight: 600 }}>{user.name}</div>
+                          <div style={{ fontSize: 11.5, color: 'var(--muted-foreground)' }}>{user.email}</div>
+                        </td>
+                        <td style={{ fontSize: 12.5 }}>{user.role}</td>
+                        <td style={{ fontSize: 12.5, fontWeight: 500 }}>{user.location}</td>
+                        <td style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>{user.source}</td>
+                        <td>
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                              padding: '2px 8px',
+                              borderRadius: 4,
+                              fontSize: 11,
+                              fontWeight: 600,
+                              background: user.status === 'active' ? '#DCFCE7' : '#F3F4F6',
+                              color: user.status === 'active' ? '#166534' : '#6B7280',
+                              textTransform: 'capitalize',
+                            }}
+                          >
+                            {user.status === 'active' ? <CheckCircle size={10} /> : <XCircle size={10} />}
+                            {user.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -179,68 +227,19 @@ export default function UsersPermissionsPage() {
 
       {activeTab === 'roles' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {roles.map((role) => (
-            <div key={role.name} className="card">
-              <div className="flex items-center gap-3 mb-3">
-                <div style={{ width: 10, height: 10, borderRadius: '50%', background: role.color, flexShrink: 0 }} />
-                <h3 style={{ fontSize: 14, fontWeight: 700 }}>{role.name}</h3>
-                <span style={{ fontSize: 11, color: 'var(--muted-foreground)', marginLeft: 'auto' }}>
-                  {usersData.filter(u => u.role === role.name).length} user(s)
-                </span>
+          {roles.map((r) => (
+            <div key={r.name} className="card">
+              <div className="flex items-center gap-2 mb-3">
+                <div className="rounded-full" style={{ width: 10, height: 10, background: r.color }} />
+                <h3 style={{ fontSize: 15, fontWeight: 700 }}>{r.name}</h3>
               </div>
-              <div className="flex flex-wrap gap-2">
-                {role.permissions.map((perm) => (
-                  <span key={perm} style={{ fontSize: 11, padding: '2px 8px', borderRadius: 4, background: role.color + '18', color: role.color, fontWeight: 500 }}>
-                    {perm}
-                  </span>
+              <ul className="space-y-1.5" style={{ fontSize: 12.5, color: 'var(--muted-foreground)' }}>
+                {r.permissions.map((p) => (
+                  <li key={p}>• {p}</li>
                 ))}
-              </div>
-              <div className="mt-3 flex gap-2">
-                <button className="btn-secondary" style={{ padding: '5px 12px', fontSize: 11 }}><Edit size={11} /> Edit Role</button>
-              </div>
+              </ul>
             </div>
           ))}
-        </div>
-      )}
-
-      {/* Add User Modal */}
-      {showAddUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.5)' }} onClick={() => setShowAddUser(false)}>
-          <div className="rounded-xl shadow-2xl p-6" style={{ width: 480, background: 'var(--card)' }} onClick={(e) => e.stopPropagation()}>
-            <h2 style={{ fontSize: 17, fontWeight: 700, marginBottom: 20 }}>Add New User</h2>
-            <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="label-text block mb-1">First Name</label>
-                  <input className="input-field w-full" placeholder="First name" />
-                </div>
-                <div>
-                  <label className="label-text block mb-1">Last Name</label>
-                  <input className="input-field w-full" placeholder="Last name" />
-                </div>
-              </div>
-              <div>
-                <label className="label-text block mb-1">Email Address</label>
-                <input className="input-field w-full" type="email" placeholder="user@madrasflavours.co.uk" />
-              </div>
-              <div>
-                <label className="label-text block mb-1">Role</label>
-                <select className="input-field w-full">
-                  {roles.map(r => <option key={r.name}>{r.name}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="label-text block mb-1">Location Access</label>
-                <select className="input-field w-full">
-                  {['All Locations', 'Central Kitchen', 'Hounslow', 'Reading', 'Dartford', 'Leicester'].map(l => <option key={l}>{l}</option>)}
-                </select>
-              </div>
-            </div>
-            <div className="flex gap-3 mt-6">
-              <button className="btn-primary flex-1" onClick={() => setShowAddUser(false)}>Create User</button>
-              <button className="btn-secondary flex-1" onClick={() => setShowAddUser(false)}>Cancel</button>
-            </div>
-          </div>
         </div>
       )}
     </AppLayout>

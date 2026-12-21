@@ -4,16 +4,37 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import AppLogo from '@/components/ui/AppLogo';
-import { LayoutDashboard, FlaskConical, Truck, PackageCheck, ShoppingCart, BarChart3, Settings, Users, FileText, ChevronLeft, ChevronRight, ChevronDown, Layers, Zap, AlertTriangle, ClipboardList, TrendingUp, Package, GitBranch, Receipt } from 'lucide-react';
+import {
+  LayoutDashboard,
+  FlaskConical,
+  Truck,
+  PackageCheck,
+  ShoppingCart,
+  BarChart3,
+  Settings,
+  Users,
+  FileText,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  Layers,
+  Zap,
+  AlertTriangle,
+  ClipboardList,
+  TrendingUp,
+  Package,
+  GitBranch,
+  Receipt,
+  FileSpreadsheet,
+} from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import { hasModuleAccess, moduleForPath } from '@/lib/auth/permissions';
 
 interface NavItem {
   id: string;
   label: string;
   href: string;
   icon: React.ReactNode;
-  badge?: number;
-  badgeVariant?: 'alert' | 'warning' | 'info';
 }
 
 interface NavGroup {
@@ -52,16 +73,12 @@ const navGroups: NavGroup[] = [
         label: 'Production Batches',
         href: '/production-batches',
         icon: <FlaskConical size={17} />,
-        badge: 3,
-        badgeVariant: 'info',
       },
       {
         id: 'nav-dispatch',
         label: 'Dispatch Management',
         href: '/dispatch-management',
         icon: <Truck size={17} />,
-        badge: 2,
-        badgeVariant: 'warning',
       },
     ],
   },
@@ -74,12 +91,10 @@ const navGroups: NavGroup[] = [
         label: 'Goods Received',
         href: '/goods-received',
         icon: <PackageCheck size={17} />,
-        badge: 1,
-        badgeVariant: 'alert',
       },
       {
         id: 'nav-epos-orders',
-        label: 'EPOS Orders',
+        label: 'Orders & Batches',
         href: '/epos-orders',
         icon: <ShoppingCart size={17} />,
       },
@@ -94,8 +109,24 @@ const navGroups: NavGroup[] = [
         label: 'Wastage',
         href: '/wastage',
         icon: <AlertTriangle size={17} />,
-        badge: 4,
-        badgeVariant: 'alert',
+      },
+    ],
+  },
+  {
+    id: 'nav-group-billing',
+    label: 'Billing & Invoices',
+    items: [
+      {
+        id: 'nav-invoices',
+        label: 'Invoices',
+        href: '/invoices',
+        icon: <FileText size={17} />,
+      },
+      {
+        id: 'nav-consolidated-invoices',
+        label: 'Consolidated Invoices',
+        href: '/consolidated-invoices',
+        icon: <FileSpreadsheet size={17} />,
       },
     ],
   },
@@ -185,20 +216,14 @@ export default function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const purchaseActive = pathname.startsWith('/purchase');
   const purchaseExpanded = purchaseOpen || purchaseActive;
 
-  // Restaurant managers only see restaurant-level modules (no central kitchen / tenant admin)
-  const hiddenForRestaurant = new Set(['nav-group-kitchen', 'nav-integrations', 'nav-users', 'nav-settings']);
-  const visibleGroups = lockedRestaurant
-    ? navGroups
-        .filter((g) => !hiddenForRestaurant.has(g.id))
-        .map((g) => ({ ...g, items: g.items.filter((i) => !hiddenForRestaurant.has(i.id)) }))
-        .filter((g) => g.items.length > 0)
-    : navGroups;
+  const canPurchase = hasModuleAccess(user?.roleKey, 'purchase');
 
-  const getBadgeClass = (variant?: string) => {
-    if (variant === 'alert') return 'bg-red-500 text-white';
-    if (variant === 'warning') return 'bg-amber-400 text-amber-900';
-    return 'bg-blue-500 text-white';
-  };
+  const visibleGroups = navGroups
+    .map((g) => ({
+      ...g,
+      items: g.items.filter((item) => hasModuleAccess(user?.roleKey, moduleForPath(item.href))),
+    }))
+    .filter((g) => g.items.length > 0);
 
   return (
     <aside
@@ -230,18 +255,18 @@ export default function Sidebar({ collapsed, onToggle }: SidebarProps) {
               </div>
               <div
                 className="truncate"
-                style={{ fontSize: 10, color: 'var(--sidebar-muted)', letterSpacing: '0.04em' }}
+                style={{ fontSize: 10, color: 'var(--sidebar-muted)', letterSpacing: '0.06em' }}
               >
                 KITCHENS
               </div>
             </div>
           </div>
         )}
-        {collapsed && <AppLogo size={28} />}
+        {collapsed && <AppLogo size={30} />}
         {!collapsed && (
           <button
             onClick={onToggle}
-            className="shrink-0 rounded-md p-1 transition-colors"
+            className="rounded-md p-1 transition-colors"
             style={{ color: 'var(--sidebar-muted)' }}
             aria-label="Collapse sidebar"
           >
@@ -250,94 +275,98 @@ export default function Sidebar({ collapsed, onToggle }: SidebarProps) {
         )}
       </div>
 
-      {/* Nav */}
-      <div className="flex-1 overflow-y-auto overflow-x-hidden py-2">
+      {/* Nav Groups */}
+      <div className="flex-1 overflow-y-auto overflow-x-hidden py-2 px-2">
         {visibleGroups.map((group) => (
           <React.Fragment key={group.id}>
-          <div>
-            {!collapsed && (
-              <div className="sidebar-section-label">{group.label}</div>
-            )}
-            {collapsed && <div style={{ height: 12 }} />}
-            {group.items.map((item) => {
-              const isActive = item.href === '/' ? pathname === '/' : pathname.startsWith(item.href) && item.href !== '#';
-              return (
-                <div key={item.id} className="px-2">
+            <div className="mb-1">
+              {!collapsed && <div className="sidebar-section-label">{group.label}</div>}
+              {collapsed && (
+                <div className="my-2 mx-2" style={{ height: 1, background: 'rgba(255,255,255,0.06)' }} />
+              )}
+              <div className="space-y-0.5">
+                {group.items.map((item) => {
+                  const isActive =
+                    item.href === '/'
+                      ? pathname === '/'
+                      : pathname.startsWith(item.href);
+                  return (
+                    <Link
+                      key={item.id}
+                      href={item.href}
+                      className={`sidebar-item ${isActive ? 'active' : ''}`}
+                      style={{
+                        justifyContent: collapsed ? 'center' : 'flex-start',
+                        padding: collapsed ? '9px 0' : '8px 10px',
+                      }}
+                      title={collapsed ? item.label : undefined}
+                    >
+                      <span className="shrink-0">{item.icon}</span>
+                      {!collapsed && <span className="flex-1 truncate">{item.label}</span>}
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+
+            {group.id === 'nav-group-main' && canPurchase && (
+              <div className="mb-1">
+                {!collapsed && <div className="sidebar-section-label">Purchase</div>}
+                {collapsed ? (
                   <Link
-                    href={item.href}
-                    className={`sidebar-item ${isActive ? 'active' : ''}`}
-                    style={collapsed ? { justifyContent: 'center', padding: '9px' } : {}}
-                    title={collapsed ? item.label : undefined}
-                  >
-                    <span className="shrink-0">{item.icon}</span>
-                    {!collapsed && (
-                      <>
-                        <span className="flex-1 truncate">{item.label}</span>
-                        {item.badge !== undefined && (
-                          <span
-                            className={`shrink-0 text-2xs font-bold rounded-full px-1.5 py-0.5 ${getBadgeClass(item.badgeVariant)}`}
-                            style={{ fontSize: 10, minWidth: 18, textAlign: 'center' }}
-                          >
-                            {item.badge}
-                          </span>
-                        )}
-                      </>
-                    )}
-                  </Link>
-                </div>
-              );
-            })}
-          </div>
-          {group.id === 'nav-group-main' && (
-            <div className="px-2 mt-1">
-              <div className="sidebar-section-label" style={collapsed ? { display: 'none' } : undefined}>Purchase</div>
-              {collapsed ? (
-                <Link
-                  href="/purchase/create"
-                  className={`sidebar-item ${purchaseActive ? 'active' : ''}`}
-                  style={{ justifyContent: 'center', padding: '9px' }}
-                  title="Purchase"
-                >
-                  <ShoppingCart size={17} />
-                </Link>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setPurchaseOpen((o) => !o)}
-                    className={`sidebar-item w-full ${purchaseActive ? 'active' : ''}`}
-                    aria-expanded={purchaseExpanded}
-                    aria-controls="nav-purchase-submenu"
-                    style={{ background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left' }}
+                    href="/purchase/create"
+                    className={`sidebar-item ${purchaseActive ? 'active' : ''}`}
+                    style={{ justifyContent: 'center', padding: '9px 0' }}
+                    title="Purchase"
                   >
                     <span className="shrink-0"><Receipt size={17} /></span>
-                    <span className="flex-1 truncate">Purchase</span>
-                    <ChevronDown
-                      size={14}
-                      style={{ transform: purchaseExpanded ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }}
-                    />
-                  </button>
-                  {purchaseExpanded && (
-                    <div id="nav-purchase-submenu" className="mt-1 mb-1" style={{ marginLeft: 14, borderLeft: '1px solid rgba(255,255,255,0.12)', paddingLeft: 6 }}>
-                      {purchaseChildren.map((c) => {
-                        const childActive = pathname === c.href;
-                        return (
-                          <Link
-                            key={c.id}
-                            href={c.href}
-                            className={`sidebar-item ${childActive ? 'active' : ''}`}
-                            style={{ fontSize: 12.5, padding: '7px 10px' }}
-                          >
-                            <span className="flex-1 truncate">{c.label}</span>
-                          </Link>
-                        );
-                      })}
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          )}
+                  </Link>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setPurchaseOpen((v) => !v)}
+                      className={`sidebar-item w-full text-left ${purchaseActive ? 'active' : ''}`}
+                      style={{
+                        justifyContent: 'flex-start',
+                        padding: '8px 10px',
+                        border: 'none',
+                        background: purchaseActive ? 'var(--sidebar-active-bg)' : 'transparent',
+                      }}
+                    >
+                      <span className="shrink-0"><Receipt size={17} /></span>
+                      <span className="flex-1 truncate">Purchase</span>
+                      <ChevronDown
+                        size={14}
+                        className="shrink-0 transition-transform"
+                        style={{ transform: purchaseExpanded ? 'rotate(180deg)' : 'rotate(0deg)' }}
+                      />
+                    </button>
+                    {purchaseExpanded && (
+                      <div className="mt-0.5 space-y-0.5 pl-6">
+                        {purchaseChildren.map((c) => {
+                          const cActive = pathname === c.href;
+                          return (
+                            <Link
+                              key={c.id}
+                              href={c.href}
+                              className={`sidebar-item ${cActive ? 'active' : ''}`}
+                              style={{
+                                justifyContent: 'flex-start',
+                                padding: '6px 10px',
+                                fontSize: 12.5,
+                              }}
+                            >
+                              <span className="flex-1 truncate">{c.label}</span>
+                            </Link>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
           </React.Fragment>
         ))}
       </div>
@@ -353,17 +382,17 @@ export default function Sidebar({ collapsed, onToggle }: SidebarProps) {
               className="shrink-0 rounded-full flex items-center justify-center font-bold text-white"
               style={{ width: 30, height: 30, background: user?.color ?? 'var(--primary)', fontSize: 12 }}
             >
-              {user?.initials ?? 'RK'}
+              {user?.initials ?? 'MF'}
             </div>
             <div className="flex-1 min-w-0">
               <div
                 className="font-semibold truncate"
                 style={{ fontSize: 12, color: 'var(--sidebar-fg)' }}
               >
-                {user?.name ?? 'Ravi Kumar'}
+                {user?.name ?? 'User'}
               </div>
               <div className="truncate" style={{ fontSize: 10, color: 'var(--sidebar-muted)' }}>
-                {user ? (lockedRestaurant ? `${lockedRestaurant} · ${user.role}` : user.role) : 'Kitchen Manager'}
+                {user ? (lockedRestaurant ? `${lockedRestaurant} · ${user.role}` : user.role) : ''}
               </div>
             </div>
           </div>
@@ -373,7 +402,7 @@ export default function Sidebar({ collapsed, onToggle }: SidebarProps) {
               className="rounded-full flex items-center justify-center font-bold text-white"
               style={{ width: 30, height: 30, background: user?.color ?? 'var(--primary)', fontSize: 12 }}
             >
-              {user?.initials ?? 'RK'}
+              {user?.initials ?? 'MF'}
             </div>
           </div>
         )}
