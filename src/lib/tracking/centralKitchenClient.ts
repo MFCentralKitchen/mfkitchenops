@@ -335,7 +335,7 @@ export async function getTrackingSnapshot(
   } = catalog;
   const storeItemDocs: Record<string, unknown>[] = [
     ...rawStoreItemDocs,
-    ...opsItemDocs.map((o): Record<string, unknown> => ({ ...o, manualEntry: true })),
+    ...opsItemDocs.map((o): Record<string, unknown> => ({ ...o, manualEntry: true, opsOnly: true })),
   ];
 
   const restaurants: RestaurantOption[] = userDocs
@@ -1033,6 +1033,7 @@ export async function getTrackingSnapshot(
       category: str(s.categoryName) || (categoryNameById.get(str(s.categoryId)) ?? 'General'),
       categoryId: str(s.categoryId) || undefined,
       isActive: s.isActive !== false,
+      opsOnly: Boolean(s.opsOnly),
       ckItemId: ckId,
       ckMappedPackingTypeId: str(s.ckMappedPackingTypeId) || undefined,
       storefrontItemId: rowKey,
@@ -1554,7 +1555,11 @@ export async function getTrackingSnapshot(
       .map((c) => ({ id: str(c.id), name: str(c.category || c.name, 'General') }))
       .sort((a, b) => a.name.localeCompare(b.name)),
     opsCategories: opsCategoryDocs
-      .map((c) => ({ id: str(c.id), name: str(c.category || c.name, 'General') }))
+      .map((c) => ({
+        id: str(c.id),
+        name: str(c.category || c.name, 'General'),
+        vendor: str(c.vendor) || undefined,
+      }))
       .sort((a, b) => a.name.localeCompare(b.name)),
     fetchedAt: new Date().toISOString(),
     summary: {
@@ -1616,6 +1621,7 @@ export async function getTrackingSnapshot(
           soldQuantity: num(s.soldQuantity),
           price: num(s.price || ckItem?.topLevelSellingPrice),
           isActive: s.isActive !== false,
+          opsOnly: Boolean(s.opsOnly),
           isMapped: Boolean(ckId),
           ckMappedItemId: ckId,
           ckMappedItemCode: ckItem ? str(ckItem.itemCode) : undefined,

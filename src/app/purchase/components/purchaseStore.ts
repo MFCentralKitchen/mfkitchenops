@@ -21,6 +21,7 @@ export interface CatalogueItem {
   vendor?: string;
   unit: string;
   unitCost: number;
+  opsOnly?: boolean;
 }
 
 export interface OrderLine {

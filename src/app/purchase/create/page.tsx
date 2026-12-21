@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ShoppingCart, ArrowLeft, Send, Trash2, Package, Plus, X } from 'lucide-react';
+import { ShoppingCart, ArrowLeft, Send, Trash2, Package, Plus, X, Edit3 } from 'lucide-react';
 import { toast } from 'sonner';
 import AppLayout from '@/components/AppLayout';
 import { useAuth } from '@/contexts/AuthContext';
@@ -21,6 +21,12 @@ function addDays(iso: string, days: number) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+interface CustomVendor {
+  id: string;
+  name: string;
+  collection: 'ops_vendors' | 'ck_vendors';
+}
+
 export default function CreateOrderPage() {
   const router = useRouter();
   const { user, lockedRestaurant } = useAuth();
@@ -28,9 +34,10 @@ export default function CreateOrderPage() {
   const restaurant = lockedRestaurant ?? 'Hounslow';
 
   const [vendors, setVendors] = useState<string[]>(SUPPLIERS);
+  const [customVendors, setCustomVendors] = useState<CustomVendor[]>([]);
   const [vendor, setVendor] = useState(SUPPLIERS[0]);
-  const [addingVendor, setAddingVendor] = useState(false);
-  const [newVendorName, setNewVendorName] = useState('');
+  const [vendorMode, setVendorMode] = useState<'none' | 'add' | 'edit'>('none');
+  const [vendorInput, setVendorInput] = useState('');
   const [savingVendor, setSavingVendor] = useState(false);
 
   const [invoiceNo, setInvoiceNo] = useState('');
@@ -40,35 +47,72 @@ export default function CreateOrderPage() {
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
+  const loadVendors = async () => {
+    try {
+      const r = await fetch('/api/vendors', { cache: 'no-store' });
+      if (!r.ok) return;
+      const json = (await r.json()) as { vendors?: string[]; customVendors?: CustomVendor[] };
+      if (json.vendors && json.vendors.length > 0) setVendors(json.vendors);
+      if (json.customVendors) setCustomVendors(json.customVendors);
+    } catch {
+      // ignore
+    }
+  };
+
   useEffect(() => {
-    fetch('/api/vendors', { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((json: { vendors?: string[] } | null) => {
-        if (json?.vendors && json.vendors.length > 0) {
-          setVendors(json.vendors);
-        }
-      })
-      .catch(() => undefined);
+    void loadVendors();
   }, []);
 
+  const selectedCustomVendor = customVendors.find((c) => c.name === vendor);
+
   const handleSaveVendor = async () => {
-    const clean = newVendorName.trim();
+    const clean = vendorInput.trim();
     if (!clean) return;
     setSavingVendor(true);
     try {
-      const res = await fetch('/api/vendors', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: clean }),
-      });
-      if (!res.ok) throw new Error('Failed to add vendor');
-      setVendors((prev) => Array.from(new Set([...prev, clean])).sort());
+      if (vendorMode === 'edit' && selectedCustomVendor) {
+        const res = await fetch(`/api/vendors/${encodeURIComponent(selectedCustomVendor.id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: clean, collection: selectedCustomVendor.collection }),
+        });
+        if (!res.ok) throw new Error('Failed to rename vendor');
+        toast.success(`Renamed vendor to "${clean}"`);
+      } else {
+        const res = await fetch('/api/vendors', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: clean }),
+        });
+        if (!res.ok) throw new Error('Failed to add vendor');
+        toast.success(`Vendor "${clean}" added`);
+      }
+      await loadVendors();
       setVendor(clean);
-      setNewVendorName('');
-      setAddingVendor(false);
-      toast.success(`Vendor "${clean}" added`);
+      setVendorInput('');
+      setVendorMode('none');
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Unable to save vendor');
+    } finally {
+      setSavingVendor(false);
+    }
+  };
+
+  const handleDeleteVendor = async () => {
+    if (!selectedCustomVendor) return;
+    setSavingVendor(true);
+    try {
+      const res = await fetch(
+        `/api/vendors/${encodeURIComponent(selectedCustomVendor.id)}?col=${selectedCustomVendor.collection}`,
+        { method: 'DELETE' }
+      );
+      if (!res.ok) throw new Error('Failed to delete vendor');
+      toast.success(`Deleted vendor "${selectedCustomVendor.name}"`);
+      await loadVendors();
+      setVendor(SUPPLIERS[0]);
+      setVendorMode('none');
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Unable to delete vendor');
     } finally {
       setSavingVendor(false);
     }
@@ -136,26 +180,61 @@ export default function CreateOrderPage() {
           <div>
             <div className="flex items-center justify-between mb-1">
               <label className="label-text">Vendor *</label>
-              <button
-                type="button"
-                className="text-xs font-semibold bg-transparent border-0 p-0 cursor-pointer flex items-center gap-0.5"
-                style={{ color: 'var(--primary)' }}
-                onClick={() => setAddingVendor((v) => !v)}
-              >
-                {addingVendor ? <><X size={12} /> Cancel</> : <><Plus size={12} /> Add Vendor</>}
-              </button>
+              <div className="flex items-center gap-2">
+                {selectedCustomVendor && vendorMode === 'none' && (
+                  <>
+                    <button
+                      type="button"
+                      className="text-xs font-semibold bg-transparent border-0 p-0 cursor-pointer flex items-center gap-0.5"
+                      style={{ color: 'var(--muted-foreground)' }}
+                      onClick={() => {
+                        setVendorInput(selectedCustomVendor.name);
+                        setVendorMode('edit');
+                      }}
+                      title="Rename selected vendor"
+                    >
+                      <Edit3 size={11} /> Edit
+                    </button>
+                    <button
+                      type="button"
+                      className="text-xs font-semibold bg-transparent border-0 p-0 cursor-pointer flex items-center gap-0.5"
+                      style={{ color: '#991B1B' }}
+                      disabled={savingVendor}
+                      onClick={() => void handleDeleteVendor()}
+                      title="Delete selected vendor"
+                    >
+                      <Trash2 size={11} /> Delete
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="text-xs font-semibold bg-transparent border-0 p-0 cursor-pointer flex items-center gap-0.5"
+                  style={{ color: 'var(--primary)' }}
+                  onClick={() => {
+                    if (vendorMode !== 'none') {
+                      setVendorMode('none');
+                    } else {
+                      setVendorInput('');
+                      setVendorMode('add');
+                    }
+                  }}
+                >
+                  {vendorMode !== 'none' ? <><X size={12} /> Cancel</> : <><Plus size={12} /> Add</>}
+                </button>
+              </div>
             </div>
-            {addingVendor ? (
+            {vendorMode !== 'none' ? (
               <div className="flex gap-1.5">
                 <input
                   className="input-field flex-1"
-                  placeholder="New vendor name..."
-                  value={newVendorName}
-                  onChange={(e) => setNewVendorName(e.target.value)}
+                  placeholder={vendorMode === 'edit' ? 'Rename vendor...' : 'New vendor name...'}
+                  value={vendorInput}
+                  onChange={(e) => setVendorInput(e.target.value)}
                 />
                 <button
                   type="button"
-                  disabled={savingVendor || !newVendorName.trim()}
+                  disabled={savingVendor || !vendorInput.trim()}
                   className="btn-primary shrink-0"
                   style={{ padding: '6px 10px', fontSize: 12 }}
                   onClick={() => void handleSaveVendor()}

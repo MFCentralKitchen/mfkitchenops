@@ -25,15 +25,27 @@ export async function GET() {
       fetchCollection('ops_vendors', 150).catch(() => []),
       fetchCollection('ck_vendors', 150).catch(() => []),
     ]);
-    const customNames = [...opsDocs, ...legacyDocs]
-      .map((d) => String(d.name ?? '').trim())
-      .filter(Boolean);
+    const customVendors = [
+      ...opsDocs.map((d) => ({
+        id: String(d.id),
+        name: String(d.name ?? '').trim(),
+        defaultCategory: String(d.defaultCategory ?? ''),
+        collection: 'ops_vendors' as const,
+      })),
+      ...legacyDocs.map((d) => ({
+        id: String(d.id),
+        name: String(d.name ?? '').trim(),
+        defaultCategory: String(d.defaultCategory ?? ''),
+        collection: 'ck_vendors' as const,
+      })),
+    ].filter((v) => v.name.length > 0);
+    const customNames = customVendors.map((v) => v.name);
     const merged = Array.from(new Set([...DEFAULT_VENDORS, ...customNames])).sort((a, b) =>
       a.localeCompare(b)
     );
-    return NextResponse.json({ vendors: merged });
+    return NextResponse.json({ vendors: merged, customVendors });
   } catch {
-    return NextResponse.json({ vendors: DEFAULT_VENDORS });
+    return NextResponse.json({ vendors: DEFAULT_VENDORS, customVendors: [] });
   }
 }
 
@@ -63,6 +75,8 @@ export async function POST(request: NextRequest) {
     if (!res.ok) {
       return NextResponse.json({ error: 'Failed to save vendor' }, { status: res.status });
     }
+    const created = (await res.json().catch(() => ({}))) as { name?: string };
+    const id = created.name?.split('/').pop() ?? '';
 
     invalidateTrackingCache();
     void recordAuditLog({
@@ -76,7 +90,7 @@ export async function POST(request: NextRequest) {
       restaurant: session.restaurant ?? 'All',
     });
 
-    return NextResponse.json({ ok: true, name });
+    return NextResponse.json({ ok: true, id, name });
   } catch {
     return NextResponse.json({ error: 'Failed to create vendor' }, { status: 500 });
   }

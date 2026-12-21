@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ShoppingCart, Trash2, CreditCard, Receipt, CheckCircle2, Plus, X } from 'lucide-react';
+import { ShoppingCart, Trash2, CreditCard, Receipt, CheckCircle2, Plus, X, Edit3 } from 'lucide-react';
 import { toast } from 'sonner';
 import AppLayout from '@/components/AppLayout';
 import { useAuth } from '@/contexts/AuthContext';
@@ -23,21 +23,34 @@ export default function QuickPurchasePage() {
 
   const [lines, setLines] = useState<QuickLine[]>([]);
   const [vendors, setVendors] = useState<string[]>(SUPPLIERS);
+  const [customVendors, setCustomVendors] = useState<{ id: string; name: string; collection: 'ops_vendors' | 'ck_vendors' }[]>([]);
   const [vendor, setVendor] = useState(SUPPLIERS[0]);
-  const [addingVendor, setAddingVendor] = useState(false);
-  const [newVendorName, setNewVendorName] = useState('');
+  const [vendorMode, setVendorMode] = useState<'none' | 'add' | 'edit'>('none');
+  const [vendorInput, setVendorInput] = useState('');
   const [payment, setPayment] = useState<'Cash' | 'Card'>('Cash');
   const [receiptName, setReceiptName] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
 
+  const loadVendors = async () => {
+    try {
+      const r = await fetch('/api/vendors', { cache: 'no-store' });
+      if (!r.ok) return;
+      const json = (await r.json()) as {
+        vendors?: string[];
+        customVendors?: { id: string; name: string; collection: 'ops_vendors' | 'ck_vendors' }[];
+      };
+      if (json.vendors && json.vendors.length > 0) setVendors(json.vendors);
+      if (json.customVendors) setCustomVendors(json.customVendors);
+    } catch {
+      // ignore
+    }
+  };
+
   useEffect(() => {
-    fetch('/api/vendors', { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((json: { vendors?: string[] } | null) => {
-        if (json?.vendors && json.vendors.length > 0) setVendors(json.vendors);
-      })
-      .catch(() => undefined);
+    void loadVendors();
   }, []);
+
+  const selectedCustomVendor = customVendors.find((c) => c.name === vendor);
 
   const total = lines.reduce((s, l) => s + l.qty * l.item.unitCost, 0);
 
@@ -82,39 +95,53 @@ export default function QuickPurchasePage() {
         <div className="flex items-center justify-between flex-wrap gap-3 mb-4">
           <h2 style={{ fontSize: 14, fontWeight: 700, color: 'var(--primary)' }}>Add Items</h2>
           <div className="flex items-center gap-2">
-            {addingVendor ? (
+            {vendorMode !== 'none' ? (
               <div className="flex items-center gap-1.5">
                 <input
                   className="input-field"
                   style={{ width: 170 }}
-                  placeholder="New vendor name..."
-                  value={newVendorName}
-                  onChange={(e) => setNewVendorName(e.target.value)}
+                  placeholder={vendorMode === 'edit' ? 'Rename vendor...' : 'New vendor name...'}
+                  value={vendorInput}
+                  onChange={(e) => setVendorInput(e.target.value)}
                 />
                 <button
                   type="button"
                   className="btn-primary"
                   style={{ padding: '6px 10px', fontSize: 12 }}
                   onClick={async () => {
-                    const clean = newVendorName.trim();
+                    const clean = vendorInput.trim();
                     if (!clean) return;
-                    const res = await fetch('/api/vendors', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ name: clean }),
-                    });
-                    if (res.ok) {
-                      setVendors((p) => Array.from(new Set([...p, clean])).sort());
-                      setVendor(clean);
-                      setNewVendorName('');
-                      setAddingVendor(false);
-                      toast.success(`Vendor "${clean}" added`);
+                    if (vendorMode === 'edit' && selectedCustomVendor) {
+                      const res = await fetch(`/api/vendors/${encodeURIComponent(selectedCustomVendor.id)}`, {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ name: clean, collection: selectedCustomVendor.collection }),
+                      });
+                      if (res.ok) {
+                        await loadVendors();
+                        setVendor(clean);
+                        setVendorMode('none');
+                        toast.success(`Renamed vendor to "${clean}"`);
+                      }
+                    } else {
+                      const res = await fetch('/api/vendors', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ name: clean }),
+                      });
+                      if (res.ok) {
+                        await loadVendors();
+                        setVendor(clean);
+                        setVendorInput('');
+                        setVendorMode('none');
+                        toast.success(`Vendor "${clean}" added`);
+                      }
                     }
                   }}
                 >
                   Save
                 </button>
-                <button type="button" className="btn-ghost p-1" onClick={() => setAddingVendor(false)}>
+                <button type="button" className="btn-ghost p-1" onClick={() => setVendorMode('none')}>
                   <X size={14} />
                 </button>
               </div>
@@ -130,11 +157,49 @@ export default function QuickPurchasePage() {
                     <option key={v} value={v}>{v}</option>
                   ))}
                 </select>
+                {selectedCustomVendor && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ padding: '6px 8px', fontSize: 12 }}
+                      onClick={() => {
+                        setVendorInput(selectedCustomVendor.name);
+                        setVendorMode('edit');
+                      }}
+                      title="Rename selected vendor"
+                    >
+                      <Edit3 size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ padding: '6px 8px', fontSize: 12, color: '#991B1B' }}
+                      onClick={async () => {
+                        const res = await fetch(
+                          `/api/vendors/${encodeURIComponent(selectedCustomVendor.id)}?col=${selectedCustomVendor.collection}`,
+                          { method: 'DELETE' }
+                        );
+                        if (res.ok) {
+                          toast.success(`Deleted "${selectedCustomVendor.name}"`);
+                          await loadVendors();
+                          setVendor(SUPPLIERS[0]);
+                        }
+                      }}
+                      title="Delete selected vendor"
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   className="btn-secondary"
                   style={{ padding: '6px 10px', fontSize: 12 }}
-                  onClick={() => setAddingVendor(true)}
+                  onClick={() => {
+                    setVendorInput('');
+                    setVendorMode('add');
+                  }}
                 >
                   <Plus size={12} /> Vendor
                 </button>

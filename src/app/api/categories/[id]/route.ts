@@ -16,12 +16,16 @@ export async function PATCH(
 
   try {
     const { id } = await context.params;
-    const body = (await request.json()) as { category?: string; isActive?: boolean };
+    const body = (await request.json()) as { category?: string; vendor?: string; isActive?: boolean };
     const fields: Record<string, FirestoreValue> = {};
     const mask: string[] = [];
     if (body.category !== undefined) {
       fields.category = encodeFirestoreValue(body.category);
       mask.push('updateMask.fieldPaths=category');
+    }
+    if (body.vendor !== undefined) {
+      fields.vendor = encodeFirestoreValue(body.vendor);
+      mask.push('updateMask.fieldPaths=vendor');
     }
     if (body.isActive !== undefined) {
       fields.isActive = encodeFirestoreValue(body.isActive);

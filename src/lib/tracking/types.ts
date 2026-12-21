@@ -47,6 +47,7 @@ export interface MenuMappingRow {
   soldQuantity: number;
   price: number;
   isActive: boolean;
+  opsOnly?: boolean;
   isMapped: boolean;
   ckMappedItemId?: string;
   ckMappedItemCode?: string;
@@ -187,6 +188,7 @@ export interface HounslowInventoryRow {
   category: string;
   categoryId?: string;
   isActive: boolean;
+  opsOnly?: boolean;
   ckItemId?: string;
   ckMappedPackingTypeId?: string;
   storefrontItemId?: string;
@@ -375,7 +377,7 @@ export interface HounslowTrackingSnapshot {
   ckInventoryCatalog: CKInventoryOption[];
   menuCatalog: MenuMappingRow[];
   storeCategories: { id: string; name: string }[];
-  opsCategories?: { id: string; name: string }[];
+  opsCategories?: { id: string; name: string; vendor?: string }[];
   fetchedAt: string;
   summary: HounslowTrackingSummary;
   orders: HounslowOrder[];

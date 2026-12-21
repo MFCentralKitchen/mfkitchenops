@@ -15,6 +15,7 @@ export async function GET() {
     const categories = docs.map((d) => ({
       id: String(d.id),
       name: String(d.category || d.name || 'Category'),
+      vendor: d.vendor ? String(d.vendor) : '',
       isActive: d.isActive !== false,
     }));
     return NextResponse.json({ categories });
@@ -30,7 +31,7 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const body = (await request.json()) as { category?: string; isActive?: boolean };
+    const body = (await request.json()) as { category?: string; vendor?: string; isActive?: boolean };
     const category = String(body.category ?? '').trim();
     if (!category) {
       return NextResponse.json({ error: 'Category name is required' }, { status: 400 });
@@ -38,6 +39,7 @@ export async function POST(request: NextRequest) {
 
     const fields: Record<string, FirestoreValue> = {
       category: encodeFirestoreValue(category),
+      vendor: encodeFirestoreValue(String(body.vendor ?? '')),
       isActive: encodeFirestoreValue(body.isActive !== false),
       createdAt: encodeFirestoreValue(new Date().toISOString()),
     };
