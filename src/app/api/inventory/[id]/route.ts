@@ -32,6 +32,7 @@ export async function PATCH(
       'units',
       'availableQuantity',
       'price',
+      'costPrice',
       'soldQuantity',
       'ckMappedItemId',
       'ckMappedPackingTypeId',
@@ -47,6 +48,11 @@ export async function PATCH(
         fields[key] = encodeFirestoreValue(body[key]);
         maskParams.push(`updateMask.fieldPaths=${encodeURIComponent(key)}`);
       }
+    }
+
+    if ('price' in body && !('costPrice' in body)) {
+      fields.costPrice = encodeFirestoreValue(body.price);
+      maskParams.push('updateMask.fieldPaths=costPrice');
     }
 
     if ('availableQuantity' in body) {

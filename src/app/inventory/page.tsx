@@ -40,6 +40,7 @@ export default function InventoryPage() {
   const { data, loading, error, refresh } = useHounslowTracking();
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
+  const [vendorFilter, setVendorFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
   const [displayUnitMode, setDisplayUnitMode] = useState<'default' | 'kg' | 'g'>('default');
   const [acceptingOrderId, setAcceptingOrderId] = useState<string | null>(null);
@@ -198,19 +199,27 @@ export default function InventoryPage() {
     [inventoryData]
   );
 
+  const vendors = useMemo(
+    () => ['All', ...Array.from(new Set(inventoryData.map((i) => i.vendor || 'Madras Flavours').filter(Boolean)))],
+    [inventoryData]
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return inventoryData.filter((item) => {
+      const itemVendor = item.vendor || 'Madras Flavours';
       const matchSearch =
         !q ||
         item.name.toLowerCase().includes(q) ||
         item.sku.toLowerCase().includes(q) ||
+        itemVendor.toLowerCase().includes(q) ||
         item.batchCodes.some((c) => c.toLowerCase().includes(q));
       const matchCat = categoryFilter === 'All' || item.category === categoryFilter;
+      const matchVendor = vendorFilter === 'All' || itemVendor === vendorFilter;
       const matchStatus = statusFilter === 'All' || item.status === statusFilter;
-      return matchSearch && matchCat && matchStatus;
+      return matchSearch && matchCat && matchVendor && matchStatus;
     });
-  }, [inventoryData, search, categoryFilter, statusFilter]);
+  }, [inventoryData, search, categoryFilter, vendorFilter, statusFilter]);
 
   const openCalculator = (item: HounslowInventoryRow) => {
     setCalcItem(item);
@@ -489,9 +498,14 @@ export default function InventoryPage() {
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
-        <select className="input-field" style={{ width: 170 }} value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
+        <select className="input-field" style={{ width: 160 }} value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
           {categories.map((c) => (
             <option key={c}>{c}</option>
+          ))}
+        </select>
+        <select className="input-field" style={{ width: 160 }} value={vendorFilter} onChange={(e) => setVendorFilter(e.target.value)}>
+          {vendors.map((v) => (
+            <option key={v} value={v}>{v === 'All' ? 'All Vendors' : v}</option>
           ))}
         </select>
         <select className="input-field" style={{ width: 140 }} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
@@ -520,6 +534,7 @@ export default function InventoryPage() {
             <thead>
               <tr>
                 <th>Item / Pack Size</th>
+                <th>Vendor</th>
                 <th>Category</th>
                 <th>Accepted Stock</th>
                 <th>Available</th>
@@ -532,13 +547,13 @@ export default function InventoryPage() {
             <tbody>
               {loading && inventoryData.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
+                  <td colSpan={9} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
                     Loading inventory…
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
+                  <td colSpan={9} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
                     No inventory items matched your filters.
                   </td>
                 </tr>
@@ -569,6 +584,7 @@ export default function InventoryPage() {
                           {item.sku} · 1 {item.unit} = {item.packMultiplierBase} {pricing.baseUnitLabel}
                         </div>
                       </td>
+                      <td style={{ fontSize: 12, fontWeight: 500 }}>{item.vendor || 'Madras Flavours'}</td>
                       <td style={{ fontSize: 12 }}>{item.category}</td>
                       <td>
                         <div style={{ fontSize: 13, fontWeight: 700, color: '#166534' }}>

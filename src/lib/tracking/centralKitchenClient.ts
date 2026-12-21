@@ -349,8 +349,8 @@ export async function getTrackingSnapshot(
     qpDocs,
   } = catalog;
   const storeItemDocs: Record<string, unknown>[] = [
-    ...rawStoreItemDocs,
     ...opsItemDocs.map((o): Record<string, unknown> => ({ ...o, manualEntry: true, opsOnly: true })),
+    ...rawStoreItemDocs,
   ];
 
   const restaurants: RestaurantOption[] = userDocs
@@ -681,7 +681,10 @@ export async function getTrackingSnapshot(
   };
 
   const poLotsByKey = new Map<string, InventoryBatchLot[]>();
-  for (const po of poDocs) {
+  const sortedPoDocs = [...poDocs].sort((a, b) =>
+    (str(a.receivedAt) || str(a.createdAt)).localeCompare(str(b.receivedAt) || str(b.createdAt))
+  );
+  for (const po of sortedPoDocs) {
     if (str(po.status).toLowerCase() !== 'received') continue;
     const day = (str(po.receivedAt) || str(po.createdAt)).slice(0, 10);
     if (day < cutoffDate) continue;
@@ -752,7 +755,10 @@ export async function getTrackingSnapshot(
     }
   }
 
-  for (const qp of qpDocs) {
+  const sortedQpDocs = [...qpDocs].sort((a, b) =>
+    str(a.createdAt).localeCompare(str(b.createdAt))
+  );
+  for (const qp of sortedQpDocs) {
     const day = str(qp.createdAt).slice(0, 10);
     if (day < cutoffDate) continue;
     const rName = str(qp.restaurant, 'Restaurant');
@@ -1220,6 +1226,7 @@ export async function getTrackingSnapshot(
   for (const s of storeItemDocs) {
     const ckId = str(s.ckMappedItemId) || undefined;
     const title = str(s.title).trim();
+    if (title && seenInvKeys.has(title.toLowerCase())) continue;
     const stat =
       scopedItemStats.get(str(s.id)) ??
       (ckId ? scopedItemStats.get(ckId) : undefined) ??
@@ -1231,6 +1238,10 @@ export async function getTrackingSnapshot(
     if (!hasAcceptedStock && !hasManualPositiveStock) continue;
 
     const ckItem = ckId ? ckInvById.get(ckId) : undefined;
+    const pMeta =
+      purchaseMetaByKey.get(str(s.id)) ??
+      (ckId ? purchaseMetaByKey.get(ckId) : undefined) ??
+      purchaseMetaByKey.get(title.toLowerCase());
     const wastedQty =
       wastageQtyByKey.get(str(s.id)) ??
       (ckId ? wastageQtyByKey.get(ckId) : undefined) ??
@@ -1241,10 +1252,25 @@ export async function getTrackingSnapshot(
       Math.max(0, acceptedQty + (hasManualPositiveStock ? num(s.availableQuantity) : 0) - wastedQty).toFixed(2)
     );
     const soldQuantity = num(s.soldQuantity);
-    const sellingPrice = num(s.price || ckItem?.topLevelSellingPrice);
-    const costPerUnit = Boolean(s.opsOnly || s.manualEntry)
-      ? num(s.costPrice) || sellingPrice
-      : num(ckItem?.topLevelCostPrice) || Number((sellingPrice * 0.68).toFixed(2));
+    const acceptedUnitCost =
+      pMeta && pMeta.unitCost > 0
+        ? pMeta.unitCost
+        : stat && stat.acceptedQty > 0 && stat.value > 0
+          ? Number((stat.value / stat.acceptedQty).toFixed(2))
+          : 0;
+    const sellingPrice =
+      acceptedUnitCost > 0 ? acceptedUnitCost : num(s.price || ckItem?.topLevelSellingPrice);
+    const costPerUnit =
+      acceptedUnitCost > 0
+        ? acceptedUnitCost
+        : Boolean(s.opsOnly || s.manualEntry)
+          ? num(s.costPrice) || sellingPrice
+          : num(ckItem?.topLevelCostPrice) || num(s.costPrice) || sellingPrice;
+    const rawVendor = str(s.vendor);
+    const resolvedVendor =
+      pMeta?.vendor && (!rawVendor || rawVendor === 'Madras Flavours')
+        ? pMeta.vendor
+        : rawVendor || pMeta?.vendor || 'Madras Flavours';
     const ckStockBase = num(ckItem?.stockBase);
     const baseUnitType = str(ckItem?.baseUnitType, 'kg');
     const unitLabel = str(s.units, 'Units');
@@ -1338,7 +1364,7 @@ export async function getTrackingSnapshot(
       sku: str(ckItem?.itemCode, `SF-${rowKey.slice(0, 6).toUpperCase()}`),
       name: title || str(ckItem?.name, 'Item'),
       brand: str(s.brand, 'Madras Flavours'),
-      vendor: str(s.vendor, 'Madras Flavours'),
+      vendor: resolvedVendor,
       category: str(s.categoryName) || (categoryNameById.get(str(s.categoryId)) ?? 'General'),
       categoryId: str(s.categoryId) || undefined,
       isActive: s.isActive !== false,

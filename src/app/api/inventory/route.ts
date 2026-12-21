@@ -34,6 +34,7 @@ export async function POST(request: NextRequest) {
       availableQuantity: Number(body.availableQuantity ?? 0),
       quantity: String(body.availableQuantity ?? 0),
       price: Number(body.price ?? 0),
+      costPrice: Number(body.costPrice ?? body.price ?? 0),
       soldQuantity: Number(body.soldQuantity ?? 0),
       ckMappedItemId: body.ckMappedItemId ? String(body.ckMappedItemId) : null,
       ckMappedPackingTypeId: body.ckMappedPackingTypeId ? String(body.ckMappedPackingTypeId) : null,
