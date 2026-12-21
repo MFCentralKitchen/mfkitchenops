@@ -28,6 +28,9 @@ export async function POST(request: NextRequest) {
         itemName: string;
         quantityBase: number;
         baseUnitType: string;
+        unit?: string;
+        costPerDisplayUnit?: number;
+        portionCost?: number;
       }[];
     };
 
@@ -49,6 +52,9 @@ export async function POST(request: NextRequest) {
         itemName: i.itemName,
         quantityBase: Number(i.quantityBase) || 0,
         baseUnitType: i.baseUnitType || 'kg',
+        unit: i.unit || i.baseUnitType || 'kg',
+        costPerDisplayUnit: Number(i.costPerDisplayUnit) || 0,
+        portionCost: Number(i.portionCost) || 0,
       })),
       packingTypes: [
         {

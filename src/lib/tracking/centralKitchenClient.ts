@@ -22,7 +22,7 @@ import {
   TraceNode,
   UnifiedBatchRecord,
 } from './types';
-import { HierarchyStep, inferPackMultiplierBase } from '@/lib/units/unitConversion';
+import { HierarchyStep, calculateUnitPricing, fromBaseUnits, inferPackMultiplierBase } from '@/lib/units/unitConversion';
 
 export const HOUNSLOW_USER_ID = 'siwJnQooDjEYtCJ7elZT';
 const CK_PROJECT_ID = 'mf-central-kitchen';
@@ -384,15 +384,15 @@ export async function getTrackingSnapshot(
   const activeRest = isAll ? null : restaurantById.get(scopeKey);
   const restaurant = isAll
     ? {
-        id: 'all',
-        name: 'All Restaurants',
-        email: 'all@madrasflavours.co.uk',
-      }
+      id: 'all',
+      name: 'All Restaurants',
+      email: 'all@madrasflavours.co.uk',
+    }
     : {
-        id: scopeKey,
-        name: activeRest?.name ?? 'Selected Restaurant',
-        email: activeRest?.email ?? '',
-      };
+      id: scopeKey,
+      name: activeRest?.name ?? 'Selected Restaurant',
+      email: activeRest?.email ?? '',
+    };
 
   // Lookup maps
   const categoryNameById = new Map<string, string>();
@@ -681,8 +681,8 @@ export async function getTrackingSnapshot(
     const candidate = rName.toLowerCase();
     return Boolean(
       candidate &&
-        targetName &&
-        (targetName.includes(candidate) || candidate.includes(targetName) || candidate === scopeKey.toLowerCase())
+      targetName &&
+      (targetName.includes(candidate) || candidate.includes(targetName) || candidate === scopeKey.toLowerCase())
     );
   };
 
@@ -1282,10 +1282,10 @@ export async function getTrackingSnapshot(
     const unitLabel = str(s.units, 'Units');
     const hierarchy: HierarchyStep[] = Array.isArray(ckItem?.hierarchy)
       ? (ckItem!.hierarchy as Record<string, unknown>[]).map((h) => ({
-          label: str(h.label, 'Pack'),
-          multiplier: num(h.multiplier, 1),
-          baseUnit: str(h.baseUnit) || undefined,
-        }))
+        label: str(h.label, 'Pack'),
+        multiplier: num(h.multiplier, 1),
+        baseUnit: str(h.baseUnit) || undefined,
+      }))
       : [];
     const packMultiplierBase = inferPackMultiplierBase(title, unitLabel, baseUnitType, hierarchy);
 
@@ -1538,28 +1538,36 @@ export async function getTrackingSnapshot(
         inventoryByKey.get(itemId.toLowerCase()) ??
         inventoryByKey.get(ingName.trim().toLowerCase());
       const qtyBase = num(ing.quantityBase || ing.requiredQty);
-      const baseUnitType = str(ing.baseUnitType || ingInv?.baseUnitType, 'kg');
+      const baseUnitType = str(ing.baseUnitType || ingInv?.baseUnitType, invIngMatch?.baseUnitType || 'kg');
       const disp = formatDisplayQty(qtyBase, baseUnitType);
+      const targetUnit = str(ing.unit, invIngMatch?.unit || disp.unit);
+      const packMult = invIngMatch?.packMultiplierBase ?? 1000;
+      const qtyInTargetUnit = fromBaseUnits(qtyBase, targetUnit, packMult);
       const savedCostPerUnit = num(ing.costPerDisplayUnit);
       const actualPriceBase = num(ingInv?.actualPriceBase);
       const topLevelCost = num(ingInv?.topLevelCostPrice);
       const explicitCost = num(ing.portionCost);
       const invUnitCost = invIngMatch
-        ? invIngMatch.costPerUnit > 0
-          ? invIngMatch.costPerUnit
-          : invIngMatch.sellingPrice
+        ? calculateUnitPricing({
+          primaryPrice: invIngMatch.costPerUnit > 0 ? invIngMatch.costPerUnit : invIngMatch.sellingPrice,
+          primaryUnit: invIngMatch.unit || 'kg',
+          selectedQty: 1,
+          selectedUnit: targetUnit,
+          packMultiplierBase: packMult,
+          baseUnitType,
+        }).unitPriceInSelected
         : 0;
       const unitCost =
         (isOpsCustom && savedCostPerUnit > 0 ? savedCostPerUnit : 0) ||
         invUnitCost ||
         topLevelCost ||
         savedCostPerUnit ||
-        Number((actualPriceBase * 1000).toFixed(2));
+        Number((actualPriceBase * 1000).toFixed(4));
       const portionCost =
         explicitCost > 0 && isOpsCustom
           ? explicitCost
           : unitCost > 0
-            ? Number((disp.qty * unitCost).toFixed(2))
+            ? Number((qtyInTargetUnit * unitCost).toFixed(2))
             : actualPriceBase > 0
               ? Number((qtyBase * actualPriceBase).toFixed(2))
               : 0;
@@ -1874,30 +1882,30 @@ export async function getTrackingSnapshot(
   const dispatches: HounslowDispatchRow[] = dispatchDocs
     .filter((d) => str(d.createdAt).slice(0, 10) >= cutoffDate)
     .map((d) => {
-    const dest = d.destination as Record<string, unknown> | undefined;
-    const rawItems = Array.isArray(d.items) ? (d.items as Record<string, unknown>[]) : [];
-    return {
-      id: str(d.id),
-      dispatchCode: str(d.dispatchCode, str(d.id)),
-      destination: str(dest?.name || d.destination, 'Central Kitchen Dispatch'),
-      status: str(d.status, 'pending'),
-      createdAt: str(d.createdAt),
-      dispatchedAt: str(d.dispatchedAt) || undefined,
-      deliveredAt: str(d.deliveredAt) || undefined,
-      driverName: str(d.driverName) || undefined,
-      vehicleNumber: str(d.vehicleNumber) || undefined,
-      temperatureAtDispatch: str(d.temperatureAtDispatch) || undefined,
-      items: rawItems.map((it) => ({
-        batchId: str(it.batchId),
-        batchCode: str(it.batchCode),
-        productName: str(it.productName, 'Item'),
-        quantityDispatched: num(it.quantityDispatched),
-        unit: str(it.unit, 'kg'),
-        expiryDate: str(it.expiryDate) || undefined,
-        category: str(it.category) || undefined,
-      })),
-    };
-  });
+      const dest = d.destination as Record<string, unknown> | undefined;
+      const rawItems = Array.isArray(d.items) ? (d.items as Record<string, unknown>[]) : [];
+      return {
+        id: str(d.id),
+        dispatchCode: str(d.dispatchCode, str(d.id)),
+        destination: str(dest?.name || d.destination, 'Central Kitchen Dispatch'),
+        status: str(d.status, 'pending'),
+        createdAt: str(d.createdAt),
+        dispatchedAt: str(d.dispatchedAt) || undefined,
+        deliveredAt: str(d.deliveredAt) || undefined,
+        driverName: str(d.driverName) || undefined,
+        vehicleNumber: str(d.vehicleNumber) || undefined,
+        temperatureAtDispatch: str(d.temperatureAtDispatch) || undefined,
+        items: rawItems.map((it) => ({
+          batchId: str(it.batchId),
+          batchCode: str(it.batchCode),
+          productName: str(it.productName, 'Item'),
+          quantityDispatched: num(it.quantityDispatched),
+          unit: str(it.unit, 'kg'),
+          expiryDate: str(it.expiryDate) || undefined,
+          category: str(it.category) || undefined,
+        })),
+      };
+    });
 
   // 9. Per-Restaurant Comparison
   const compMap = new Map<string, RestaurantComparisonRow>();

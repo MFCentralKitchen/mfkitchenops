@@ -19,6 +19,21 @@ import {
 import { toast } from 'sonner';
 import { useHounslowTracking, clearTrackingClientCache } from '@/lib/tracking/useHounslowTracking';
 import { HounslowRecipeCostRow, RecipeComponentCost } from '@/lib/tracking/types';
+import {
+  calculateUnitPricing,
+  fromBaseUnits,
+  toBaseUnits,
+} from '@/lib/units/unitConversion';
+
+const RECIPE_UNITS = ['g', 'kg', 'ml', 'L', 'pcs', 'Box', 'Pack', 'Packet', 'Bucket', 'Tray', 'Each'];
+
+function inferUnitBaseType(unit: string, fallback = 'kg'): string {
+  const u = unit.trim().toLowerCase();
+  if (u === 'ml' || u === 'l' || u === 'liter' || u === 'liters') return 'l';
+  if (u === 'pcs' || u === 'pc' || u === 'pieces') return 'pcs';
+  if (u === 'g' || u === 'gm' || u === 'gram' || u === 'grams' || u === 'kg' || u === 'kgs') return 'kg';
+  return fallback || 'kg';
+}
 
 interface EditableIngredientDraft {
   itemId: string;
@@ -26,6 +41,10 @@ interface EditableIngredientDraft {
   qtyDisplay: number;
   unit: string;
   costPerDisplayUnit: number;
+  primaryUnit: string;
+  primaryCost: number;
+  packMultiplierBase: number;
+  baseUnitType: string;
   availableStockBase: number;
   grnBatchCodes: string[];
 }
@@ -48,10 +67,13 @@ function buildRecipeRowFromDraft(draft: RecipeEditorDraft, existing?: HounslowRe
   const safeYield = draft.yieldQty > 0 ? draft.yieldQty : 1;
   const components: RecipeComponentCost[] = draft.components.map((c) => {
     const portionCost = Number((c.qtyDisplay * c.costPerDisplayUnit).toFixed(2));
+    const quantityBase = Math.round(
+      toBaseUnits(c.qtyDisplay, c.unit, c.packMultiplierBase || 1000, c.baseUnitType || 'kg')
+    );
     return {
       itemId: c.itemId,
       ingredient: c.ingredient,
-      quantityBase: Math.round(c.qtyDisplay * 1000),
+      quantityBase,
       unit: c.unit,
       costPerDisplayUnit: c.costPerDisplayUnit,
       portionCost,
@@ -174,15 +196,36 @@ export default function RecipeCostingPage() {
       sellingPrice: r.sellingPrice,
       isActive: r.isActive,
       selectedQty: r.yieldQty || 1,
-      components: r.components.map((c) => ({
-        itemId: c.itemId,
-        ingredient: c.ingredient,
-        qtyDisplay: Number((c.quantityBase / 1000).toFixed(3)),
-        unit: c.unit,
-        costPerDisplayUnit: c.costPerDisplayUnit,
-        availableStockBase: c.availableStockBase,
-        grnBatchCodes: c.grnBatchCodes,
-      })),
+      components: r.components.map((c) => {
+        const inv = currentInventory.find(
+          (i) =>
+            i.id === c.itemId ||
+            i.ckItemId === c.itemId ||
+            i.name.trim().toLowerCase() === c.ingredient.trim().toLowerCase()
+        );
+        const packMult = inv?.packMultiplierBase || 1000;
+        const baseType = inferUnitBaseType(c.unit, inv?.baseUnitType || 'kg');
+        const primaryUnit = inv?.unit || c.unit || 'kg';
+        const primaryCost = inv
+          ? inv.costPerUnit > 0
+            ? inv.costPerUnit
+            : inv.sellingPrice
+          : c.costPerDisplayUnit;
+        const qtyDisplay = Number(fromBaseUnits(c.quantityBase, c.unit, packMult).toFixed(3));
+        return {
+          itemId: c.itemId,
+          ingredient: c.ingredient,
+          qtyDisplay: qtyDisplay > 0 ? qtyDisplay : 1,
+          unit: c.unit || primaryUnit,
+          costPerDisplayUnit: c.costPerDisplayUnit,
+          primaryUnit,
+          primaryCost,
+          packMultiplierBase: packMult,
+          baseUnitType: baseType,
+          availableStockBase: c.availableStockBase,
+          grnBatchCodes: c.grnBatchCodes,
+        };
+      }),
     });
   };
 
@@ -200,6 +243,10 @@ export default function RecipeCostingPage() {
             qtyDisplay: 1,
             unit: 'kg',
             costPerDisplayUnit: 2.5,
+            primaryUnit: 'kg',
+            primaryCost: 2.5,
+            packMultiplierBase: 1000,
+            baseUnitType: 'kg',
             availableStockBase: 0,
             grnBatchCodes: [],
           },
@@ -221,6 +268,10 @@ export default function RecipeCostingPage() {
           qtyDisplay: 1,
           unit: unitLabel,
           costPerDisplayUnit: unitCost,
+          primaryUnit: unitLabel,
+          primaryCost: unitCost,
+          packMultiplierBase: inv.packMultiplierBase || 1000,
+          baseUnitType: inv.baseUnitType || inferUnitBaseType(unitLabel),
           availableStockBase: inv.availableQuantity * inv.packMultiplierBase,
           grnBatchCodes: inv.batchCodes,
         },
@@ -635,18 +686,33 @@ export default function RecipeCostingPage() {
                 />
               </div>
               <div>
-                <label className="label-text block mb-1">Yield Qty ({editorDraft.yieldUnit})</label>
-                <input
-                  type="number"
-                  min={0.1}
-                  step={0.5}
-                  className="input-field"
-                  value={editorDraft.yieldQty}
-                  onChange={(e) => {
-                    const y = Number(e.target.value) || 1;
-                    setEditorDraft({ ...editorDraft, yieldQty: y, selectedQty: y });
-                  }}
-                />
+                <label className="label-text block mb-1">Yield Qty &amp; Unit</label>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={0.01}
+                    step="any"
+                    className="input-field"
+                    style={{ width: 65 }}
+                    value={editorDraft.yieldQty}
+                    onChange={(e) => {
+                      const y = Number(e.target.value) || 1;
+                      setEditorDraft({ ...editorDraft, yieldQty: y, selectedQty: y });
+                    }}
+                  />
+                  <select
+                    className="input-field"
+                    style={{ width: 70, padding: '8px 6px' }}
+                    value={editorDraft.yieldUnit}
+                    onChange={(e) => setEditorDraft({ ...editorDraft, yieldUnit: e.target.value })}
+                  >
+                    {Array.from(new Set([editorDraft.yieldUnit, ...RECIPE_UNITS].filter(Boolean))).map((u) => (
+                      <option key={u} value={u}>
+                        {u}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
               <div>
                 <label className="label-text block mb-1">Selling Price (£/{editorDraft.yieldUnit})</label>
@@ -778,7 +844,7 @@ export default function RecipeCostingPage() {
                               <input
                                 type="number"
                                 min={0}
-                                step={0.1}
+                                step="any"
                                 className="input-field"
                                 style={{ width: 85, padding: '6px 8px', fontSize: 12.5 }}
                                 value={c.qtyDisplay}
@@ -788,23 +854,63 @@ export default function RecipeCostingPage() {
                                   setEditorDraft({ ...editorDraft, components: next });
                                 }}
                               />
-                              <span style={{ fontSize: 11.5, color: 'var(--muted-foreground)' }}>{c.unit}</span>
+                              <select
+                                className="input-field"
+                                style={{ width: 85, padding: '6px 6px', fontSize: 12 }}
+                                value={c.unit}
+                                onChange={(e) => {
+                                  const newUnit = e.target.value;
+                                  const baseType = inferUnitBaseType(newUnit, c.baseUnitType);
+                                  const calc = calculateUnitPricing({
+                                    primaryPrice: c.primaryCost,
+                                    primaryUnit: c.primaryUnit,
+                                    selectedQty: c.qtyDisplay,
+                                    selectedUnit: newUnit,
+                                    packMultiplierBase: c.packMultiplierBase || 1000,
+                                    baseUnitType: baseType,
+                                  });
+                                  const next = [...editorDraft.components];
+                                  next[idx] = {
+                                    ...c,
+                                    unit: newUnit,
+                                    baseUnitType: baseType,
+                                    costPerDisplayUnit: calc.unitPriceInSelected,
+                                  };
+                                  setEditorDraft({ ...editorDraft, components: next });
+                                }}
+                              >
+                                {Array.from(new Set([c.unit, ...RECIPE_UNITS].filter(Boolean))).map((u) => (
+                                  <option key={u} value={u}>
+                                    {u}
+                                  </option>
+                                ))}
+                              </select>
                             </div>
                           </td>
                           <td>
-                            <input
-                              type="number"
-                              min={0}
-                              step={0.05}
-                              className="input-field"
-                              style={{ width: 90, padding: '6px 8px', fontSize: 12.5 }}
-                              value={c.costPerDisplayUnit}
-                              onChange={(e) => {
-                                const next = [...editorDraft.components];
-                                next[idx] = { ...c, costPerDisplayUnit: Number(e.target.value) };
-                                setEditorDraft({ ...editorDraft, components: next });
-                              }}
-                            />
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="number"
+                                min={0}
+                                step="any"
+                                className="input-field"
+                                style={{ width: 90, padding: '6px 8px', fontSize: 12.5 }}
+                                value={c.costPerDisplayUnit}
+                                onChange={(e) => {
+                                  const editedUnitCost = Number(e.target.value);
+                                  const oneCur = toBaseUnits(1, c.unit, c.packMultiplierBase || 1000, c.baseUnitType) || 1;
+                                  const onePrim = toBaseUnits(1, c.primaryUnit, c.packMultiplierBase || 1000, c.baseUnitType) || 1;
+                                  const next = [...editorDraft.components];
+                                  next[idx] = {
+                                    ...c,
+                                    costPerDisplayUnit: editedUnitCost,
+                                    primaryCost: Number((editedUnitCost * (onePrim / oneCur)).toFixed(4)),
+                                  };
+                                  setEditorDraft({ ...editorDraft, components: next });
+                                }}
+                              />
+                              <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>/{c.unit}</span>
+                            </div>
                           </td>
                           <td style={{ fontSize: 12.5, fontWeight: 700 }}>£{lineCost.toFixed(2)}</td>
                           <td>
