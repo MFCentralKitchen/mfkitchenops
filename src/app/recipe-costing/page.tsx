@@ -108,7 +108,10 @@ export default function RecipeCostingPage() {
   const [pickerItemId, setPickerItemId] = useState('');
   const [savingDraft, setSavingDraft] = useState(false);
 
-  const ckCatalog = data?.ckInventoryCatalog ?? [];
+  const currentInventory = useMemo(
+    () => [...(data?.inventory ?? [])].sort((a, b) => a.name.localeCompare(b.name)),
+    [data?.inventory]
+  );
   const recipeData = useMemo(() => data?.recipes ?? [], [data?.recipes]);
 
   const categories = useMemo(
@@ -141,7 +144,7 @@ export default function RecipeCostingPage() {
   const totalIngCost = filtered.reduce((s, r) => s + r.hounslowTotalCost, 0);
 
   const openAddRecipe = () => {
-    const firstInv = ckCatalog[0];
+    const firstInv = currentInventory[0];
     setPickerItemId(firstInv?.id ?? '');
     setEditorDraft({
       id: `custom-${Date.now()}`,
@@ -159,7 +162,7 @@ export default function RecipeCostingPage() {
   };
 
   const openEditRecipe = (r: HounslowRecipeCostRow) => {
-    setPickerItemId(ckCatalog[0]?.id ?? '');
+    setPickerItemId(currentInventory[0]?.id ?? '');
     setEditorDraft({
       id: r.id,
       isNew: Boolean(r.isCustom),
@@ -185,7 +188,7 @@ export default function RecipeCostingPage() {
 
   const addIngredientToDraft = () => {
     if (!editorDraft) return;
-    const inv = ckCatalog.find((i) => i.id === pickerItemId);
+    const inv = currentInventory.find((i) => i.id === pickerItemId);
     if (!inv) {
       setEditorDraft({
         ...editorDraft,
@@ -205,24 +208,21 @@ export default function RecipeCostingPage() {
       return;
     }
 
-    const unitCost =
-      inv.topLevelCostPrice > 0
-        ? inv.topLevelCostPrice
-        : Number((inv.actualPriceBase * 1000).toFixed(2));
-    const unitLabel = inv.baseUnitType.toLowerCase() === 'l' || inv.baseUnitType.toLowerCase() === 'ml' ? 'L' : inv.baseUnitType === 'pcs' ? 'pcs' : 'kg';
+    const unitCost = inv.costPerUnit > 0 ? inv.costPerUnit : inv.sellingPrice;
+    const unitLabel = inv.unit || 'kg';
 
     setEditorDraft({
       ...editorDraft,
       components: [
         ...editorDraft.components,
         {
-          itemId: inv.id,
+          itemId: inv.ckItemId || inv.id,
           ingredient: inv.name,
           qtyDisplay: 1,
           unit: unitLabel,
           costPerDisplayUnit: unitCost,
-          availableStockBase: inv.stockBase,
-          grnBatchCodes: [],
+          availableStockBase: inv.availableQuantity * inv.packMultiplierBase,
+          grnBatchCodes: inv.batchCodes,
         },
       ],
     });
@@ -732,18 +732,22 @@ export default function RecipeCostingPage() {
               </div>
             </div>
 
-            {/* Ingredient Picker */}
+            {/* Current Inventory Ingredient Picker */}
             <div className="flex flex-wrap gap-2 items-center mb-3">
               <select
                 className="input-field flex-1 min-w-[240px]"
                 value={pickerItemId}
                 onChange={(e) => setPickerItemId(e.target.value)}
               >
-                {ckCatalog.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name} ({item.itemCode}) · £{(item.topLevelCostPrice || item.actualPriceBase * 1000).toFixed(2)}/{item.baseUnitType}
-                  </option>
-                ))}
+                {currentInventory.length === 0 ? (
+                  <option value="">No items in Current Inventory (custom ingredient will be added)</option>
+                ) : (
+                  currentInventory.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name} ({item.sku}) · {item.availableQuantity} {item.unit} avail · £{(item.costPerUnit > 0 ? item.costPerUnit : item.sellingPrice).toFixed(2)}/{item.unit}
+                    </option>
+                  ))
+                )}
               </select>
               <button type="button" className="btn-secondary" onClick={addIngredientToDraft}>
                 <Plus size={14} /> Add Ingredient
