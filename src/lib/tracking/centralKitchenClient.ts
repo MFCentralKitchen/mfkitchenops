@@ -919,7 +919,18 @@ export async function getTrackingSnapshot(
     return b.date.localeCompare(a.date);
   });
 
-  // 5. Inventory
+  // 5. Inventory (Scoped strictly to Accepted/Ordered App Orders & Restaurant Manual Entries — no MFCPU dump)
+  const wastageQtyByKey = new Map<string, number>();
+  for (const w of wastage) {
+    if (w.sourceItemId) {
+      wastageQtyByKey.set(w.sourceItemId, (wastageQtyByKey.get(w.sourceItemId) ?? 0) + w.quantity);
+    }
+    const nKey = w.itemName.trim().toLowerCase();
+    if (nKey) {
+      wastageQtyByKey.set(nKey, (wastageQtyByKey.get(nKey) ?? 0) + w.quantity);
+    }
+  }
+
   const seenInvKeys = new Set<string>();
   const inventory: HounslowInventoryRow[] = [];
 
@@ -930,10 +941,19 @@ export async function getTrackingSnapshot(
       (ckId ? scopedItemStats.get(ckId) : undefined) ??
       scopedItemStats.get(title.toLowerCase());
 
-    if (!ckId && !stat && !Boolean(s.manualEntry)) continue;
+    // Exclude un-ordered MFCPU central kitchen catalog entries unless manually added/edited in Restaurant Inventory
+    if (!stat && !Boolean(s.manualEntry)) continue;
 
     const ckItem = ckId ? ckInvById.get(ckId) : undefined;
-    const availableQuantity = num(s.availableQuantity);
+    const wastedQty =
+      wastageQtyByKey.get(str(s.id)) ??
+      (ckId ? wastageQtyByKey.get(ckId) : undefined) ??
+      wastageQtyByKey.get(title.toLowerCase()) ??
+      0;
+    const acceptedQty = stat?.acceptedQty ?? 0;
+    const availableQuantity = Boolean(s.manualEntry)
+      ? num(s.availableQuantity)
+      : Number(Math.max(0, acceptedQty - wastedQty).toFixed(2));
     const soldQuantity = num(s.soldQuantity);
     const sellingPrice = num(s.price || ckItem?.topLevelSellingPrice);
     const costPerUnit = num(ckItem?.topLevelCostPrice) || Number((sellingPrice * 0.68).toFixed(2));
@@ -957,9 +977,12 @@ export async function getTrackingSnapshot(
       : [];
 
     const batchCodeSet = new Set<string>();
+    stat?.acceptedBatchCodes.forEach((c) => batchCodeSet.add(c));
     stat?.batchCodes.forEach((c) => batchCodeSet.add(c));
-    activeProdBatches.slice(0, 5).forEach((b) => batchCodeSet.add(b.batchCode));
-    activeRawBatches.slice(0, 3).forEach((b) => batchCodeSet.add(b.batchCode));
+    if (batchCodeSet.size === 0 && Boolean(s.manualEntry)) {
+      activeProdBatches.slice(0, 3).forEach((b) => batchCodeSet.add(b.batchCode));
+      activeRawBatches.slice(0, 2).forEach((b) => batchCodeSet.add(b.batchCode));
+    }
 
     const latestExpiry =
       activeProdBatches.find((b) => b.expiryDate)?.expiryDate ??
@@ -967,7 +990,7 @@ export async function getTrackingSnapshot(
       '—';
 
     let status: HounslowInventoryRow['status'] = 'healthy';
-    if (availableQuantity < 0 || ckStockBase < 0) status = 'deficit';
+    if (Array.from(batchCodeSet).some((c) => c.startsWith('DEFICIT-')) || availableQuantity < 0) status = 'deficit';
     else if (availableQuantity <= 5) status = 'low';
 
     const rowKey = str(s.id);

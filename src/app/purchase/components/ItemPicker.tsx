@@ -14,7 +14,7 @@ interface ItemPickerProps {
 export default function ItemPicker({
   onPick,
   pickedSkus,
-  placeholder = 'Search live inventory items by name or SKU...',
+  placeholder = 'Search storefront items by name or SKU...',
 }: ItemPickerProps) {
   const { data, loading } = useHounslowTracking();
   const [category, setCategory] = useState('All');
@@ -32,28 +32,28 @@ export default function ItemPicker({
         sku,
         itemId: inv.ckItemId || inv.id,
         name: inv.name,
-        category: inv.category || 'Storefront Stock',
+        category: inv.category || 'Restaurant Stock',
         unit: inv.unit || inv.baseUnitType || 'kg',
         unitCost: inv.costPerUnit > 0 ? inv.costPerUnit : inv.sellingPrice,
       });
     }
 
-    for (const ck of data?.ckInventoryCatalog ?? []) {
-      const sku = ck.itemCode || ck.id;
+    for (const menu of data?.menuCatalog ?? []) {
+      const sku = menu.sku || menu.id;
       if (!sku || seen.has(sku)) continue;
       seen.add(sku);
       items.push({
         sku,
-        itemId: ck.id,
-        name: ck.name,
-        category: 'Central Kitchen Raw/Prep',
-        unit: ck.baseUnitType || 'kg',
-        unitCost: ck.topLevelCostPrice > 0 ? ck.topLevelCostPrice : ck.actualPriceBase * 1000,
+        itemId: menu.ckMappedItemId || menu.id,
+        name: menu.title,
+        category: menu.category || 'Storefront Menu',
+        unit: menu.units || 'kg',
+        unitCost: menu.price,
       });
     }
 
     return items.sort((a, b) => a.name.localeCompare(b.name));
-  }, [data?.inventory, data?.ckInventoryCatalog]);
+  }, [data?.inventory, data?.menuCatalog]);
 
   const categories = useMemo(
     () => ['All', ...Array.from(new Set(liveCatalogue.map((i) => i.category))).sort()],
@@ -104,11 +104,11 @@ export default function ItemPicker({
       >
         {loading && liveCatalogue.length === 0 ? (
           <p style={{ fontSize: 12.5, color: 'var(--muted-foreground)', padding: 8 }}>
-            Loading live inventory catalogue...
+            Loading storefront items...
           </p>
         ) : results.length === 0 ? (
           <p style={{ fontSize: 12.5, color: 'var(--muted-foreground)', padding: 8 }}>
-            No matching items in live catalogue.
+            No matching items found.
           </p>
         ) : (
           results.slice(0, 60).map((item) => (

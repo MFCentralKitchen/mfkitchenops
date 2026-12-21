@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 export type PurchaseSource =
-  | 'Central Kitchen'
   | 'KTC Wholesale'
   | 'Spice Route Foods'
   | 'Fresh Fields Produce'
@@ -12,7 +11,6 @@ export type PurchaseSource =
   | 'Local Cash & Carry';
 
 export const SUPPLIERS: PurchaseSource[] = [
-  'Central Kitchen',
   'KTC Wholesale',
   'Spice Route Foods',
   'Fresh Fields Produce',

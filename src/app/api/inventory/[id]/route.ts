@@ -49,6 +49,11 @@ export async function PATCH(
       }
     }
 
+    if ('availableQuantity' in body) {
+      fields.manualEntry = encodeFirestoreValue(true);
+      maskParams.push('updateMask.fieldPaths=manualEntry');
+    }
+
     if (!('updatedAt' in body)) {
       fields.updatedAt = encodeFirestoreValue(new Date().toISOString());
       maskParams.push('updateMask.fieldPaths=updatedAt');
