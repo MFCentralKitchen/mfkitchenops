@@ -27,6 +27,7 @@ import {
   Receipt,
   FileSpreadsheet,
   Link2,
+  Flame,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { hasModuleAccess, moduleForPath } from '@/lib/auth/permissions';
@@ -104,6 +105,12 @@ const navGroups: NavGroup[] = [
         label: 'Inventory',
         href: '/inventory',
         icon: <Package size={17} />,
+      },
+      {
+        id: 'nav-bulk-preparation',
+        label: 'Bulk Preparation',
+        href: '/bulk-preparation',
+        icon: <Flame size={17} />,
       },
       {
         id: 'nav-menu-mapping',

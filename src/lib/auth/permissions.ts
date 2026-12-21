@@ -10,6 +10,7 @@ export type ModuleKey =
   | 'invoices'
   | 'consolidated_invoices'
   | 'inventory'
+  | 'bulk_preparation'
   | 'menu_mapping'
   | 'wastage'
   | 'recipe_costing'
@@ -33,6 +34,7 @@ export const ROLE_PERMISSIONS: Record<RoleKey, Set<ModuleKey>> = {
     'invoices',
     'consolidated_invoices',
     'inventory',
+    'bulk_preparation',
     'menu_mapping',
     'wastage',
     'recipe_costing',
@@ -55,6 +57,7 @@ export const ROLE_PERMISSIONS: Record<RoleKey, Set<ModuleKey>> = {
     'invoices',
     'consolidated_invoices',
     'inventory',
+    'bulk_preparation',
     'menu_mapping',
     'wastage',
     'recipe_costing',
@@ -68,6 +71,7 @@ export const ROLE_PERMISSIONS: Record<RoleKey, Set<ModuleKey>> = {
     'dashboard',
     'production',
     'inventory',
+    'bulk_preparation',
     'menu_mapping',
     'wastage',
     'recipe_costing',
@@ -92,6 +96,7 @@ export const ROLE_PERMISSIONS: Record<RoleKey, Set<ModuleKey>> = {
     'invoices',
     'consolidated_invoices',
     'inventory',
+    'bulk_preparation',
     'menu_mapping',
     'wastage',
     'recipe_costing',
@@ -110,6 +115,7 @@ export function moduleForPath(pathname: string): ModuleKey {
   if (pathname.startsWith('/invoices')) return 'invoices';
   if (pathname.startsWith('/consolidated-invoices')) return 'consolidated_invoices';
   if (pathname.startsWith('/menu-mapping')) return 'menu_mapping';
+  if (pathname.startsWith('/bulk-preparation')) return 'bulk_preparation';
   if (pathname.startsWith('/inventory')) return 'inventory';
   if (pathname.startsWith('/wastage')) return 'wastage';
   if (pathname.startsWith('/recipe-costing')) return 'recipe_costing';

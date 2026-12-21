@@ -24,7 +24,7 @@ import {
   TraceNode,
   UnifiedBatchRecord,
 } from './types';
-import { HierarchyStep, calculateUnitPricing, fromBaseUnits, inferPackMultiplierBase } from '@/lib/units/unitConversion';
+import { HierarchyStep, calculateUnitPricing, fromBaseUnits, inferPackMultiplierBase, toBaseUnits } from '@/lib/units/unitConversion';
 
 export const HOUNSLOW_USER_ID = 'siwJnQooDjEYtCJ7elZT';
 const CK_PROJECT_ID = 'mf-central-kitchen';
@@ -1458,7 +1458,16 @@ export async function getTrackingSnapshot(
     }
     for (const u of scopedOpsUsage) {
       const uKeys = [str(u.itemId), str(u.itemName)].map((v) => v.trim().toLowerCase()).filter(Boolean);
-      if (uKeys.some((uk) => itemLookupKeys.has(uk))) itemConsumed += num(u.quantity);
+      if (uKeys.some((uk) => itemLookupKeys.has(uk))) {
+        const rawQty = num(u.quantity);
+        const uUnit = str(u.unit, unitLabel);
+        if (uUnit.toLowerCase() === unitLabel.toLowerCase()) {
+          itemConsumed += rawQty;
+        } else {
+          const inBase = toBaseUnits(rawQty, uUnit, packMultiplierBase, baseUnitType);
+          itemConsumed += fromBaseUnits(inBase, unitLabel, packMultiplierBase);
+        }
+      }
     }
     let drainRem = itemConsumed;
     for (const lot of fifoLots) {
