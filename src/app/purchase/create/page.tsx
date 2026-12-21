@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ShoppingCart, ArrowLeft, Send, Trash2, Package } from 'lucide-react';
+import { ShoppingCart, ArrowLeft, Send, Trash2, Package, Plus, X } from 'lucide-react';
 import { toast } from 'sonner';
 import AppLayout from '@/components/AppLayout';
 import { useAuth } from '@/contexts/AuthContext';
@@ -27,7 +27,12 @@ export default function CreateOrderPage() {
   const { createOrder } = usePurchaseStore();
   const restaurant = lockedRestaurant ?? 'Hounslow';
 
+  const [vendors, setVendors] = useState<string[]>(SUPPLIERS);
   const [vendor, setVendor] = useState(SUPPLIERS[0]);
+  const [addingVendor, setAddingVendor] = useState(false);
+  const [newVendorName, setNewVendorName] = useState('');
+  const [savingVendor, setSavingVendor] = useState(false);
+
   const [invoiceNo, setInvoiceNo] = useState('');
   const [invoiceDate, setInvoiceDate] = useState('');
   const [expectedDate, setExpectedDate] = useState('');
@@ -35,11 +40,49 @@ export default function CreateOrderPage() {
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
+  useEffect(() => {
+    fetch('/api/vendors', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json: { vendors?: string[] } | null) => {
+        if (json?.vendors && json.vendors.length > 0) {
+          setVendors(json.vendors);
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const handleSaveVendor = async () => {
+    const clean = newVendorName.trim();
+    if (!clean) return;
+    setSavingVendor(true);
+    try {
+      const res = await fetch('/api/vendors', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: clean }),
+      });
+      if (!res.ok) throw new Error('Failed to add vendor');
+      setVendors((prev) => Array.from(new Set([...prev, clean])).sort());
+      setVendor(clean);
+      setNewVendorName('');
+      setAddingVendor(false);
+      toast.success(`Vendor "${clean}" added`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Unable to save vendor');
+    } finally {
+      setSavingVendor(false);
+    }
+  };
+
   const total = lines.reduce((s, l) => s + l.qty * l.item.unitCost, 0);
 
   const addLine = (item: CatalogueItem) => setLines((prev) => [...prev, { item, qty: 1 }]);
   const setQty = (sku: string, qty: number) =>
     setLines((prev) => prev.map((l) => (l.item.sku === sku ? { ...l, qty } : l)));
+  const setUnitCost = (sku: string, unitCost: number) =>
+    setLines((prev) =>
+      prev.map((l) => (l.item.sku === sku ? { ...l, item: { ...l.item, unitCost } } : l))
+    );
   const removeLine = (sku: string) => setLines((prev) => prev.filter((l) => l.item.sku !== sku));
 
   const submit = () => {
@@ -63,7 +106,9 @@ export default function CreateOrderPage() {
       createdBy: user?.name ?? 'Restaurant Manager',
       lines,
     });
-    toast.success(`${order.poNumber} submitted`, { description: 'Order is now awaiting delivery in Pending Orders.' });
+    toast.success(`${order.poNumber} submitted`, {
+      description: 'Order is now awaiting delivery in Pending Orders.',
+    });
     router.push('/purchase/pending');
   };
 
@@ -75,7 +120,7 @@ export default function CreateOrderPage() {
             <ShoppingCart size={22} style={{ color: 'var(--primary)' }} /> Create Purchase Order
           </h1>
           <p style={{ fontSize: 13.5, color: 'var(--muted-foreground)', marginTop: 4 }}>
-            Select items, quantities and vendor to place a purchase order for {restaurant}
+            Select or add a vendor, category &amp; items to place a purchase order for {restaurant}
           </p>
         </div>
         <Link href="/purchase/pending" className="btn-secondary" style={{ padding: '8px 14px' }}>
@@ -84,18 +129,54 @@ export default function CreateOrderPage() {
       </div>
 
       <div className="card mb-5">
-        <h2 style={{ fontSize: 14, fontWeight: 700, marginBottom: 14, color: 'var(--primary)' }}>Vendor &amp; Invoice Details</h2>
+        <h2 style={{ fontSize: 14, fontWeight: 700, marginBottom: 14, color: 'var(--primary)' }}>
+          Vendor &amp; Invoice Details
+        </h2>
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           <div>
-            <label className="label-text">Vendor *</label>
-            <select className="input-field" value={vendor} onChange={(e) => setVendor(e.target.value as typeof vendor)}>
-              {SUPPLIERS.map((s) => (
-                <option key={s} value={s}>{s}</option>
-              ))}
-            </select>
+            <div className="flex items-center justify-between mb-1">
+              <label className="label-text">Vendor *</label>
+              <button
+                type="button"
+                className="text-xs font-semibold bg-transparent border-0 p-0 cursor-pointer flex items-center gap-0.5"
+                style={{ color: 'var(--primary)' }}
+                onClick={() => setAddingVendor((v) => !v)}
+              >
+                {addingVendor ? <><X size={12} /> Cancel</> : <><Plus size={12} /> Add Vendor</>}
+              </button>
+            </div>
+            {addingVendor ? (
+              <div className="flex gap-1.5">
+                <input
+                  className="input-field flex-1"
+                  placeholder="New vendor name..."
+                  value={newVendorName}
+                  onChange={(e) => setNewVendorName(e.target.value)}
+                />
+                <button
+                  type="button"
+                  disabled={savingVendor || !newVendorName.trim()}
+                  className="btn-primary shrink-0"
+                  style={{ padding: '6px 10px', fontSize: 12 }}
+                  onClick={() => void handleSaveVendor()}
+                >
+                  Save
+                </button>
+              </div>
+            ) : (
+              <select
+                className="input-field"
+                value={vendor}
+                onChange={(e) => setVendor(e.target.value)}
+              >
+                {vendors.map((s) => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
+              </select>
+            )}
           </div>
           <div>
-            <label className="label-text">Invoice No *</label>
+            <label className="label-text block mb-1">Invoice No *</label>
             <input
               className="input-field"
               placeholder="INV-2026-0001"
@@ -103,18 +184,30 @@ export default function CreateOrderPage() {
               onChange={(e) => setInvoiceNo(e.target.value)}
               style={errors.invoiceNo ? { borderColor: '#991B1B' } : undefined}
             />
-            {errors.invoiceNo && <p style={{ fontSize: 11, color: '#991B1B', marginTop: 4 }}>{errors.invoiceNo}</p>}
+            {errors.invoiceNo && (
+              <p style={{ fontSize: 11, color: '#991B1B', marginTop: 4 }}>{errors.invoiceNo}</p>
+            )}
           </div>
           <div>
-            <label className="label-text">Invoice Date</label>
-            <input type="date" className="input-field" value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} />
+            <label className="label-text block mb-1">Invoice Date</label>
+            <input
+              type="date"
+              className="input-field"
+              value={invoiceDate}
+              onChange={(e) => setInvoiceDate(e.target.value)}
+            />
           </div>
           <div>
-            <label className="label-text">Expected Delivery</label>
-            <input type="date" className="input-field" value={expectedDate} onChange={(e) => setExpectedDate(e.target.value)} />
+            <label className="label-text block mb-1">Expected Delivery</label>
+            <input
+              type="date"
+              className="input-field"
+              value={expectedDate}
+              onChange={(e) => setExpectedDate(e.target.value)}
+            />
           </div>
           <div className="md:col-span-4">
-            <label className="label-text">Notes</label>
+            <label className="label-text block mb-1">Notes</label>
             <input
               className="input-field"
               placeholder="Vehicle no, driver name, remarks..."
@@ -132,16 +225,22 @@ export default function CreateOrderPage() {
         <ItemPicker
           onPick={addLine}
           pickedSkus={lines.map((l) => l.item.sku)}
-          placeholder={`Search ${vendor} items...`}
+          selectedVendor={vendor}
+          placeholder={`Search ${vendor} items or click "+ Add Custom Item / Category"...`}
         />
 
         <div className="mt-5">
           {lines.length === 0 ? (
             <div
               className="text-center rounded-lg border border-dashed"
-              style={{ padding: 32, borderColor: 'var(--border)', color: 'var(--muted-foreground)', fontSize: 13 }}
+              style={{
+                padding: 32,
+                borderColor: 'var(--border)',
+                color: 'var(--muted-foreground)',
+                fontSize: 13,
+              }}
             >
-              Search and add items to your purchase order
+              Search and add items or create a one-time / new-category item above
               {errors.lines && <p style={{ color: '#991B1B', marginTop: 6 }}>{errors.lines}</p>}
             </div>
           ) : (
@@ -151,7 +250,7 @@ export default function CreateOrderPage() {
                   <tr>
                     <th>Item</th>
                     <th>SKU</th>
-                    <th>Unit Cost</th>
+                    <th>Unit Cost (£)</th>
                     <th>Quantity</th>
                     <th>Line Total</th>
                     <th></th>
@@ -162,10 +261,27 @@ export default function CreateOrderPage() {
                     <tr key={l.item.sku}>
                       <td>
                         <div className="font-medium" style={{ fontSize: 13 }}>{l.item.name}</div>
-                        <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>{l.item.category}</div>
+                        <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>
+                          {l.item.category}
+                        </div>
                       </td>
-                      <td><span className="font-mono text-xs">{l.item.sku}</span></td>
-                      <td style={{ fontSize: 12 }}>£{l.item.unitCost.toFixed(2)}/{l.item.unit}</td>
+                      <td>
+                        <span className="font-mono text-xs">{l.item.sku}</span>
+                      </td>
+                      <td>
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            min={0}
+                            step={0.01}
+                            className="input-field"
+                            style={{ width: 82 }}
+                            value={l.item.unitCost}
+                            onChange={(e) => setUnitCost(l.item.sku, Number(e.target.value))}
+                          />
+                          <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>/{l.item.unit}</span>
+                        </div>
+                      </td>
                       <td>
                         <div className="flex items-center gap-2">
                           <input
@@ -177,10 +293,14 @@ export default function CreateOrderPage() {
                             value={l.qty}
                             onChange={(e) => setQty(l.item.sku, Number(e.target.value))}
                           />
-                          <span style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>{l.item.unit}</span>
+                          <span style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>
+                            {l.item.unit}
+                          </span>
                         </div>
                       </td>
-                      <td style={{ fontSize: 13, fontWeight: 600 }}>£{(l.qty * l.item.unitCost).toFixed(2)}</td>
+                      <td style={{ fontSize: 13, fontWeight: 600 }}>
+                        £{(l.qty * l.item.unitCost).toFixed(2)}
+                      </td>
                       <td>
                         <button
                           type="button"
@@ -202,7 +322,9 @@ export default function CreateOrderPage() {
       </div>
 
       <div className="flex justify-end gap-3">
-        <Link href="/purchase/pending" className="btn-secondary" style={{ padding: '10px 18px' }}>Cancel</Link>
+        <Link href="/purchase/pending" className="btn-secondary" style={{ padding: '10px 18px' }}>
+          Cancel
+        </Link>
         <button type="button" className="btn-primary" style={{ padding: '10px 18px' }} onClick={submit}>
           <Send size={14} /> Place Purchase Order — £{total.toFixed(2)}
         </button>

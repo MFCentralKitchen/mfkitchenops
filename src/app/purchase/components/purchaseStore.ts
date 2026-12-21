@@ -3,14 +3,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
-export type PurchaseSource =
-  | 'KTC Wholesale'
-  | 'Spice Route Foods'
-  | 'Fresh Fields Produce'
-  | 'Dairy Direct UK'
-  | 'Local Cash & Carry';
+export type PurchaseSource = string;
 
-export const SUPPLIERS: PurchaseSource[] = [
+export const SUPPLIERS: string[] = [
   'KTC Wholesale',
   'Spice Route Foods',
   'Fresh Fields Produce',
@@ -23,6 +18,7 @@ export interface CatalogueItem {
   itemId?: string;
   name: string;
   category: string;
+  vendor?: string;
   unit: string;
   unitCost: number;
 }

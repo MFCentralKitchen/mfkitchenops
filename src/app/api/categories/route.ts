@@ -51,6 +51,8 @@ export async function POST(request: NextRequest) {
       const errText = await res.text();
       return NextResponse.json({ error: `Create category failed: ${errText}` }, { status: res.status });
     }
+    const created = (await res.json().catch(() => ({}))) as { name?: string };
+    const id = created.name?.split('/').pop() ?? '';
 
     invalidateTrackingCache();
     void recordAuditLog({
@@ -64,7 +66,7 @@ export async function POST(request: NextRequest) {
       restaurant: session.restaurant ?? 'All',
     });
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, id });
   } catch {
     return NextResponse.json({ error: 'Failed to create category' }, { status: 500 });
   }

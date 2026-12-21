@@ -1,13 +1,13 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ShoppingCart, Trash2, CreditCard, Receipt, CheckCircle2 } from 'lucide-react';
+import { ShoppingCart, Trash2, CreditCard, Receipt, CheckCircle2, Plus, X } from 'lucide-react';
 import { toast } from 'sonner';
 import AppLayout from '@/components/AppLayout';
 import { useAuth } from '@/contexts/AuthContext';
 import ItemPicker from '../components/ItemPicker';
-import { CatalogueItem, usePurchaseStore } from '../components/purchaseStore';
+import { CatalogueItem, SUPPLIERS, usePurchaseStore } from '../components/purchaseStore';
 
 interface QuickLine {
   item: CatalogueItem;
@@ -22,9 +22,22 @@ export default function QuickPurchasePage() {
   const restaurant = lockedRestaurant ?? 'Hounslow';
 
   const [lines, setLines] = useState<QuickLine[]>([]);
+  const [vendors, setVendors] = useState<string[]>(SUPPLIERS);
+  const [vendor, setVendor] = useState(SUPPLIERS[0]);
+  const [addingVendor, setAddingVendor] = useState(false);
+  const [newVendorName, setNewVendorName] = useState('');
   const [payment, setPayment] = useState<'Cash' | 'Card'>('Cash');
   const [receiptName, setReceiptName] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    fetch('/api/vendors', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json: { vendors?: string[] } | null) => {
+        if (json?.vendors && json.vendors.length > 0) setVendors(json.vendors);
+      })
+      .catch(() => undefined);
+  }, []);
 
   const total = lines.reduce((s, l) => s + l.qty * l.item.unitCost, 0);
 
@@ -66,8 +79,75 @@ export default function QuickPurchasePage() {
       </div>
 
       <div className="card mb-5">
-        <h2 style={{ fontSize: 14, fontWeight: 700, marginBottom: 14, color: 'var(--primary)' }}>Add Items</h2>
-        <ItemPicker onPick={(item) => setLines((p) => [...p, { item, qty: 1, expiryDate: '' }])} pickedSkus={lines.map((l) => l.item.sku)} placeholder="Search inventory items..." />
+        <div className="flex items-center justify-between flex-wrap gap-3 mb-4">
+          <h2 style={{ fontSize: 14, fontWeight: 700, color: 'var(--primary)' }}>Add Items</h2>
+          <div className="flex items-center gap-2">
+            {addingVendor ? (
+              <div className="flex items-center gap-1.5">
+                <input
+                  className="input-field"
+                  style={{ width: 170 }}
+                  placeholder="New vendor name..."
+                  value={newVendorName}
+                  onChange={(e) => setNewVendorName(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn-primary"
+                  style={{ padding: '6px 10px', fontSize: 12 }}
+                  onClick={async () => {
+                    const clean = newVendorName.trim();
+                    if (!clean) return;
+                    const res = await fetch('/api/vendors', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ name: clean }),
+                    });
+                    if (res.ok) {
+                      setVendors((p) => Array.from(new Set([...p, clean])).sort());
+                      setVendor(clean);
+                      setNewVendorName('');
+                      setAddingVendor(false);
+                      toast.success(`Vendor "${clean}" added`);
+                    }
+                  }}
+                >
+                  Save
+                </button>
+                <button type="button" className="btn-ghost p-1" onClick={() => setAddingVendor(false)}>
+                  <X size={14} />
+                </button>
+              </div>
+            ) : (
+              <>
+                <select
+                  className="input-field"
+                  style={{ width: 190 }}
+                  value={vendor}
+                  onChange={(e) => setVendor(e.target.value)}
+                >
+                  {vendors.map((v) => (
+                    <option key={v} value={v}>{v}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ padding: '6px 10px', fontSize: 12 }}
+                  onClick={() => setAddingVendor(true)}
+                >
+                  <Plus size={12} /> Vendor
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+        <ItemPicker
+          onPick={(item) => setLines((p) => [...p, { item, qty: 1, expiryDate: '' }])}
+          pickedSkus={lines.map((l) => l.item.sku)}
+          selectedVendor={vendor}
+          placeholder={`Search ${vendor} items or add custom item...`}
+        />
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-5">
           <div>

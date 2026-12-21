@@ -1,0 +1,80 @@
+import { NextRequest, NextResponse } from 'next/server';
+import {
+  CK_FIRESTORE_BASE,
+  encodeFirestoreValue,
+  fetchCollection,
+  FirestoreValue,
+  invalidateTrackingCache,
+} from '@/lib/tracking/centralKitchenClient';
+import { recordAuditLog } from '@/lib/tracking/auditLogger';
+import { SESSION_COOKIE_NAME, verifySessionToken } from '@/lib/auth/sessionCookie';
+
+export const dynamic = 'force-dynamic';
+
+const DEFAULT_VENDORS = [
+  'KTC Wholesale',
+  'Spice Route Foods',
+  'Fresh Fields Produce',
+  'Dairy Direct UK',
+  'Local Cash & Carry',
+];
+
+export async function GET() {
+  try {
+    const docs = await fetchCollection('ck_vendors', 150).catch(() => []);
+    const customNames = docs
+      .map((d) => String(d.name ?? '').trim())
+      .filter(Boolean);
+    const merged = Array.from(new Set([...DEFAULT_VENDORS, ...customNames])).sort((a, b) =>
+      a.localeCompare(b)
+    );
+    return NextResponse.json({ vendors: merged });
+  } catch {
+    return NextResponse.json({ vendors: DEFAULT_VENDORS });
+  }
+}
+
+export async function POST(request: NextRequest) {
+  const session = verifySessionToken(request.cookies.get(SESSION_COOKIE_NAME)?.value);
+  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  try {
+    const body = (await request.json()) as { name?: string; defaultCategory?: string };
+    const name = String(body.name ?? '').trim();
+    if (!name) {
+      return NextResponse.json({ error: 'Vendor name is required' }, { status: 400 });
+    }
+
+    const fields: Record<string, FirestoreValue> = {
+      name: encodeFirestoreValue(name),
+      defaultCategory: encodeFirestoreValue(String(body.defaultCategory ?? '')),
+      createdBy: encodeFirestoreValue(session.name),
+      createdAt: encodeFirestoreValue(new Date().toISOString()),
+    };
+
+    const res = await fetch(`${CK_FIRESTORE_BASE}/ck_vendors`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields }),
+    });
+    if (!res.ok) {
+      return NextResponse.json({ error: 'Failed to save vendor' }, { status: res.status });
+    }
+
+    invalidateTrackingCache();
+    void recordAuditLog({
+      user: session.name,
+      userRole: session.role,
+      action: 'VENDOR_CREATED',
+      module: 'Purchase',
+      entity: 'Vendor',
+      entityId: name,
+      details: `Added vendor "${name}"`,
+      restaurant: session.restaurant ?? 'All',
+    });
+
+    return NextResponse.json({ ok: true, name });
+  } catch {
+    return NextResponse.json({ error: 'Failed to create vendor' }, { status: 500 });
+  }
+}
