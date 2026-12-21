@@ -1489,112 +1489,132 @@ export async function getTrackingSnapshot(
 
   inventory.sort((a, b) => b.orderedByHounslowValue - a.orderedByHounslowValue);
 
-  // 6. Recipe Costing
-  const recipes: HounslowRecipeCostRow[] = recipeDocs.map((r) => {
-    const id = str(r.id);
-    const producedItemId = str(r.producedItemId);
-    const ckItem = producedItemId ? ckInvById.get(producedItemId) : undefined;
-    const storeItem = producedItemId ? storeItemByCkId.get(producedItemId) : undefined;
-    const yieldQty = num(r.yieldQty, 1) || 1;
-    const yieldUnit = str(r.yieldUnit, 'kg');
+  // 6. Recipe Costing (last 2 days only: created/updated >= cutoffDate, produced >= cutoffDate, or ordered in last 2 days)
+  const recipes: HounslowRecipeCostRow[] = recipeDocs
+    .map((r): HounslowRecipeCostRow | null => {
+      const id = str(r.id);
+      const producedItemId = str(r.producedItemId);
+      const ckItem = producedItemId ? ckInvById.get(producedItemId) : undefined;
+      const storeItem = producedItemId ? storeItemByCkId.get(producedItemId) : undefined;
+      const yieldQty = num(r.yieldQty, 1) || 1;
+      const yieldUnit = str(r.yieldUnit, 'kg');
 
-    const rawIngredients = Array.isArray(r.ingredients)
-      ? (r.ingredients as Record<string, unknown>[])
-      : [];
+      const rawIngredients = Array.isArray(r.ingredients)
+        ? (r.ingredients as Record<string, unknown>[])
+        : [];
 
-    const components = rawIngredients.map((ing) => {
-      const itemId = str(ing.itemId);
-      const ingInv = ckInvById.get(itemId);
-      const qtyBase = num(ing.quantityBase || ing.requiredQty);
-      const baseUnitType = str(ing.baseUnitType || ingInv?.baseUnitType, 'kg');
-      const disp = formatDisplayQty(qtyBase, baseUnitType);
-      const actualPriceBase = num(ingInv?.actualPriceBase);
-      const topLevelCost = num(ingInv?.topLevelCostPrice);
-      const explicitCost = num(ing.portionCost);
-      const portionCost =
-        actualPriceBase > 0
-          ? Number((qtyBase * actualPriceBase).toFixed(2))
-          : topLevelCost > 0
-          ? Number((disp.qty * topLevelCost).toFixed(2))
-          : explicitCost;
-      const grnCodes = (stockInByItemId.get(itemId) ?? [])
-        .map((s) => str(s.batchCode || s.invoiceNumber))
+      const components = rawIngredients.map((ing) => {
+        const itemId = str(ing.itemId);
+        const ingInv = ckInvById.get(itemId);
+        const qtyBase = num(ing.quantityBase || ing.requiredQty);
+        const baseUnitType = str(ing.baseUnitType || ingInv?.baseUnitType, 'kg');
+        const disp = formatDisplayQty(qtyBase, baseUnitType);
+        const actualPriceBase = num(ingInv?.actualPriceBase);
+        const topLevelCost = num(ingInv?.topLevelCostPrice);
+        const explicitCost = num(ing.portionCost);
+        const portionCost =
+          actualPriceBase > 0
+            ? Number((qtyBase * actualPriceBase).toFixed(2))
+            : topLevelCost > 0
+            ? Number((disp.qty * topLevelCost).toFixed(2))
+            : explicitCost;
+        const grnCodes = (stockInByItemId.get(itemId) ?? [])
+          .filter((s) => (str(s.deliveryDate) || str(s.createdAt)).slice(0, 10) >= cutoffDate)
+          .map((s) => str(s.batchCode || s.invoiceNumber))
+          .filter(Boolean)
+          .slice(0, 3);
+
+        return {
+          itemId,
+          ingredient: str(ing.itemName || ingInv?.name, 'Ingredient'),
+          quantityBase: qtyBase,
+          unit: str(ing.unit, disp.unit),
+          costPerDisplayUnit:
+            topLevelCost ||
+            num(ing.costPerDisplayUnit) ||
+            Number((actualPriceBase * 1000).toFixed(2)),
+          portionCost,
+          availableStockBase: num(ingInv?.stockBase),
+          grnBatchCodes: grnCodes,
+        };
+      });
+
+      const ingredientCostTotal = Number(
+        components.reduce((s, c) => s + c.portionCost, 0).toFixed(2)
+      );
+
+      const packingTypes = Array.isArray(r.packingTypes)
+        ? (r.packingTypes as Record<string, unknown>[])
+        : [];
+      const firstPack = packingTypes[0];
+      const packMultiplier = num(firstPack?.totalBaseMultiplier, 1000);
+      const packUnitQty = packMultiplier / 1000 || 1;
+
+      const costPerKg = Number((ingredientCostTotal / yieldQty).toFixed(2));
+      const costPerUnit =
+        num(ckItem?.topLevelCostPrice) > 0
+          ? num(ckItem?.topLevelCostPrice)
+          : Number((costPerKg * packUnitQty).toFixed(2));
+
+      const sellingPrice =
+        num(r.sellingPrice) ||
+        num(storeItem?.price) ||
+        num(ckItem?.topLevelSellingPrice) ||
+        Number((costPerUnit * 1.45).toFixed(2));
+
+      const grossProfitPerUnit = Number((sellingPrice - costPerUnit).toFixed(2));
+      const grossMarginPct =
+        sellingPrice > 0 ? Number(((grossProfitPerUnit / sellingPrice) * 100).toFixed(1)) : 0;
+      const foodCostPct =
+        sellingPrice > 0 ? Number(((costPerUnit / sellingPrice) * 100).toFixed(1)) : 0;
+
+      const stat =
+        (producedItemId ? scopedItemStats.get(producedItemId) : undefined) ??
+        scopedItemStats.get(str(r.name).trim().toLowerCase());
+      const hounslowSoldQty = stat?.qty ?? 0;
+      const hounslowTotalSales = Number((stat?.value ?? 0).toFixed(2));
+      const hounslowTotalCost = Number((hounslowSoldQty * costPerUnit).toFixed(2));
+
+      const matchingBatches = productionRecords.filter(
+        (b) => b.recipeId === id && b.date >= cutoffDate
+      );
+      const recentBatchCodes = Array.from(
+        new Set([
+          ...(stat ? Array.from(stat.batchCodes) : []),
+          ...matchingBatches.map((b) => b.batchCode),
+        ])
+      )
         .filter(Boolean)
-        .slice(0, 3);
+        .slice(0, 6);
+      const recipeDay = (str(r.updatedAt) || str(r.createdAt)).slice(0, 10);
+
+      if (recipeDay < cutoffDate && matchingBatches.length === 0 && hounslowSoldQty <= 0) {
+        return null;
+      }
 
       return {
-        itemId,
-        ingredient: str(ing.itemName || ingInv?.name, 'Ingredient'),
-        quantityBase: qtyBase,
-        unit: str(ing.unit, disp.unit),
-        costPerDisplayUnit:
-          topLevelCost ||
-          num(ing.costPerDisplayUnit) ||
-          Number((actualPriceBase * 1000).toFixed(2)),
-        portionCost,
-        availableStockBase: num(ingInv?.stockBase),
-        grnBatchCodes: grnCodes,
+        id,
+        recipeCode: str(r.recipeCode, 'REC'),
+        menuItem: str(r.name, 'Recipe'),
+        category: str(r.category, 'Central Kitchen'),
+        yieldQty,
+        yieldUnit,
+        sellingPrice,
+        ingredientCostTotal,
+        costPerUnit,
+        grossProfitPerUnit,
+        grossMarginPct,
+        foodCostPct,
+        hounslowSoldQty,
+        hounslowTotalSales,
+        hounslowTotalCost,
+        batchCodes: recentBatchCodes,
+        latestBatchId: matchingBatches[0]?.batchId,
+        isActive: r.isActive !== false,
+        components,
       };
-    });
-
-    const ingredientCostTotal = Number(
-      components.reduce((s, c) => s + c.portionCost, 0).toFixed(2)
-    );
-
-    const packingTypes = Array.isArray(r.packingTypes)
-      ? (r.packingTypes as Record<string, unknown>[])
-      : [];
-    const firstPack = packingTypes[0];
-    const packMultiplier = num(firstPack?.totalBaseMultiplier, 1000);
-    const packUnitQty = packMultiplier / 1000 || 1;
-
-    const costPerKg = Number((ingredientCostTotal / yieldQty).toFixed(2));
-    const costPerUnit =
-      num(ckItem?.topLevelCostPrice) > 0
-        ? num(ckItem?.topLevelCostPrice)
-        : Number((costPerKg * packUnitQty).toFixed(2));
-
-    const sellingPrice =
-      num(r.sellingPrice) ||
-      num(storeItem?.price) ||
-      num(ckItem?.topLevelSellingPrice) ||
-      Number((costPerUnit * 1.45).toFixed(2));
-
-    const grossProfitPerUnit = Number((sellingPrice - costPerUnit).toFixed(2));
-    const grossMarginPct =
-      sellingPrice > 0 ? Number(((grossProfitPerUnit / sellingPrice) * 100).toFixed(1)) : 0;
-    const foodCostPct =
-      sellingPrice > 0 ? Number(((costPerUnit / sellingPrice) * 100).toFixed(1)) : 0;
-
-    const stat = producedItemId ? scopedItemStats.get(producedItemId) : undefined;
-    const hounslowSoldQty = stat?.qty ?? 0;
-    const hounslowTotalSales = Number((stat?.value ?? 0).toFixed(2));
-    const hounslowTotalCost = Number((hounslowSoldQty * costPerUnit).toFixed(2));
-
-    const matchingBatches = productionRecords.filter((b) => b.recipeId === id);
-
-    return {
-      id,
-      recipeCode: str(r.recipeCode, 'REC'),
-      menuItem: str(r.name, 'Recipe'),
-      category: str(r.category, 'Central Kitchen'),
-      yieldQty,
-      yieldUnit,
-      sellingPrice,
-      ingredientCostTotal,
-      costPerUnit,
-      grossProfitPerUnit,
-      grossMarginPct,
-      foodCostPct,
-      hounslowSoldQty,
-      hounslowTotalSales,
-      hounslowTotalCost,
-      batchCodes: matchingBatches.map((b) => b.batchCode).filter(Boolean).slice(0, 6),
-      latestBatchId: matchingBatches[0]?.batchId,
-      isActive: r.isActive !== false,
-      components,
-    };
-  });
+    })
+    .filter((row): row is HounslowRecipeCostRow => row !== null);
 
   recipes.sort((a, b) => b.hounslowTotalSales - a.hounslowTotalSales);
 
