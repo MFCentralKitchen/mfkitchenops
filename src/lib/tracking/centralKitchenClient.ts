@@ -163,6 +163,7 @@ interface SharedCatalog {
   batchDocs: Record<string, unknown>[];
   stockInDocs: Record<string, unknown>[];
   recipeDocs: Record<string, unknown>[];
+  opsRecipeDocs: Record<string, unknown>[];
   ckInvDocs: Record<string, unknown>[];
   storeItemDocs: Record<string, unknown>[];
   opsItemDocs: Record<string, unknown>[];
@@ -214,6 +215,7 @@ async function getSharedCatalog(forceRefresh = false): Promise<SharedCatalog> {
     batchDocs,
     stockInDocs,
     recipeDocs,
+    opsRecipeDocs,
     ckInvDocs,
     storeItemDocs,
     opsItemDocs,
@@ -254,6 +256,7 @@ async function getSharedCatalog(forceRefresh = false): Promise<SharedCatalog> {
     }),
     fetchCollection('ck_stock_in', 300),
     fetchCollection('ck_recipes', 200),
+    fetchCollection('ops_recipes', 200).catch(() => []),
     fetchCollection('ck_inventory', 300),
     fetchCollection('inventoryItems', 300),
     fetchCollection('ops_inventory_items', 200).catch(() => []),
@@ -273,6 +276,7 @@ async function getSharedCatalog(forceRefresh = false): Promise<SharedCatalog> {
     batchDocs,
     stockInDocs,
     recipeDocs,
+    opsRecipeDocs,
     ckInvDocs,
     storeItemDocs,
     opsItemDocs,
@@ -339,6 +343,7 @@ export async function getTrackingSnapshot(
     batchDocs,
     stockInDocs,
     recipeDocs,
+    opsRecipeDocs,
     ckInvDocs,
     storeItemDocs: rawStoreItemDocs,
     opsItemDocs,
@@ -1489,13 +1494,43 @@ export async function getTrackingSnapshot(
 
   inventory.sort((a, b) => b.orderedByHounslowValue - a.orderedByHounslowValue);
 
-  // 6. Recipe Costing (last 2 days only: created/updated >= cutoffDate, produced >= cutoffDate, or ordered in last 2 days)
-  const recipes: HounslowRecipeCostRow[] = recipeDocs
+  // 6. Recipe Costing (strictly scoped to Current Inventory items & MadrasOps custom recipes in last 2 days)
+  const inventoryByKey = new Map<string, HounslowInventoryRow>();
+  for (const inv of inventory) {
+    inventoryByKey.set(inv.id.toLowerCase(), inv);
+    inventoryByKey.set(inv.name.trim().toLowerCase(), inv);
+    if (inv.ckItemId) inventoryByKey.set(inv.ckItemId.toLowerCase(), inv);
+    if (inv.storefrontItemId) inventoryByKey.set(inv.storefrontItemId.toLowerCase(), inv);
+  }
+
+  const allRecipeDocs: Record<string, unknown>[] = [
+    ...opsRecipeDocs.map((o): Record<string, unknown> => ({ ...o, opsOnly: true, isCustom: true })),
+    ...recipeDocs,
+  ];
+  const seenRecipeIds = new Set<string>();
+
+  const recipes: HounslowRecipeCostRow[] = allRecipeDocs
     .map((r): HounslowRecipeCostRow | null => {
       const id = str(r.id);
+      if (!id || seenRecipeIds.has(id)) return null;
+      seenRecipeIds.add(id);
+
+      const isOpsCustom = Boolean(r.opsOnly || r.isCustom);
       const producedItemId = str(r.producedItemId);
       const ckItem = producedItemId ? ckInvById.get(producedItemId) : undefined;
       const storeItem = producedItemId ? storeItemByCkId.get(producedItemId) : undefined;
+      const invMatch =
+        (producedItemId ? inventoryByKey.get(producedItemId.toLowerCase()) : undefined) ??
+        inventoryByKey.get(str(r.name).trim().toLowerCase());
+
+      const recipeDay = (str(r.updatedAt) || str(r.createdAt)).slice(0, 10);
+      if (!isOpsCustom && !invMatch) {
+        return null;
+      }
+      if (isOpsCustom && recipeDay && recipeDay < cutoffDate) {
+        return null;
+      }
+
       const yieldQty = num(r.yieldQty, 1) || 1;
       const yieldUnit = str(r.yieldUnit, 'kg');
 
@@ -1505,19 +1540,35 @@ export async function getTrackingSnapshot(
 
       const components = rawIngredients.map((ing) => {
         const itemId = str(ing.itemId);
+        const ingName = str(ing.itemName, 'Ingredient');
         const ingInv = ckInvById.get(itemId);
+        const invIngMatch =
+          inventoryByKey.get(itemId.toLowerCase()) ??
+          inventoryByKey.get(ingName.trim().toLowerCase());
         const qtyBase = num(ing.quantityBase || ing.requiredQty);
         const baseUnitType = str(ing.baseUnitType || ingInv?.baseUnitType, 'kg');
         const disp = formatDisplayQty(qtyBase, baseUnitType);
+        const savedCostPerUnit = num(ing.costPerDisplayUnit);
         const actualPriceBase = num(ingInv?.actualPriceBase);
         const topLevelCost = num(ingInv?.topLevelCostPrice);
         const explicitCost = num(ing.portionCost);
+        const invUnitCost = invIngMatch
+          ? (invIngMatch.costPerUnit > 0 ? invIngMatch.costPerUnit : invIngMatch.sellingPrice)
+          : 0;
+        const unitCost =
+          (isOpsCustom && savedCostPerUnit > 0 ? savedCostPerUnit : 0) ||
+          invUnitCost ||
+          topLevelCost ||
+          savedCostPerUnit ||
+          Number((actualPriceBase * 1000).toFixed(2));
         const portionCost =
-          actualPriceBase > 0
-            ? Number((qtyBase * actualPriceBase).toFixed(2))
-            : topLevelCost > 0
-            ? Number((disp.qty * topLevelCost).toFixed(2))
-            : explicitCost;
+          explicitCost > 0 && isOpsCustom
+            ? explicitCost
+            : unitCost > 0
+              ? Number((disp.qty * unitCost).toFixed(2))
+              : actualPriceBase > 0
+                ? Number((qtyBase * actualPriceBase).toFixed(2))
+                : 0;
         const grnCodes = (stockInByItemId.get(itemId) ?? [])
           .filter((s) => (str(s.deliveryDate) || str(s.createdAt)).slice(0, 10) >= cutoffDate)
           .map((s) => str(s.batchCode || s.invoiceNumber))
@@ -1526,16 +1577,15 @@ export async function getTrackingSnapshot(
 
         return {
           itemId,
-          ingredient: str(ing.itemName || ingInv?.name, 'Ingredient'),
+          ingredient: str(ing.itemName || ingInv?.name || invIngMatch?.name, 'Ingredient'),
           quantityBase: qtyBase,
-          unit: str(ing.unit, disp.unit),
-          costPerDisplayUnit:
-            topLevelCost ||
-            num(ing.costPerDisplayUnit) ||
-            Number((actualPriceBase * 1000).toFixed(2)),
+          unit: str(ing.unit, invIngMatch?.unit || disp.unit),
+          costPerDisplayUnit: unitCost,
           portionCost,
-          availableStockBase: num(ingInv?.stockBase),
-          grnBatchCodes: grnCodes,
+          availableStockBase: invIngMatch
+            ? invIngMatch.availableQuantity * invIngMatch.packMultiplierBase
+            : num(ingInv?.stockBase),
+          grnBatchCodes: invIngMatch?.batchCodes.length ? invIngMatch.batchCodes : grnCodes,
         };
       });
 
@@ -1552,12 +1602,17 @@ export async function getTrackingSnapshot(
 
       const costPerKg = Number((ingredientCostTotal / yieldQty).toFixed(2));
       const costPerUnit =
-        num(ckItem?.topLevelCostPrice) > 0
-          ? num(ckItem?.topLevelCostPrice)
-          : Number((costPerKg * packUnitQty).toFixed(2));
+        isOpsCustom
+          ? costPerKg
+          : num(ckItem?.topLevelCostPrice) > 0
+            ? num(ckItem?.topLevelCostPrice)
+            : invMatch && invMatch.costPerUnit > 0
+              ? invMatch.costPerUnit
+              : Number((costPerKg * packUnitQty).toFixed(2));
 
       const sellingPrice =
         num(r.sellingPrice) ||
+        invMatch?.sellingPrice ||
         num(storeItem?.price) ||
         num(ckItem?.topLevelSellingPrice) ||
         Number((costPerUnit * 1.45).toFixed(2));
@@ -1571,32 +1626,24 @@ export async function getTrackingSnapshot(
       const stat =
         (producedItemId ? scopedItemStats.get(producedItemId) : undefined) ??
         scopedItemStats.get(str(r.name).trim().toLowerCase());
-      const hounslowSoldQty = stat?.qty ?? 0;
-      const hounslowTotalSales = Number((stat?.value ?? 0).toFixed(2));
+      const hounslowSoldQty = stat?.acceptedQty ?? invMatch?.acceptedOrderQty ?? 0;
+      const hounslowTotalSales = Number((hounslowSoldQty * sellingPrice).toFixed(2));
       const hounslowTotalCost = Number((hounslowSoldQty * costPerUnit).toFixed(2));
 
-      const matchingBatches = productionRecords.filter(
-        (b) => b.recipeId === id && b.date >= cutoffDate
-      );
       const recentBatchCodes = Array.from(
         new Set([
-          ...(stat ? Array.from(stat.batchCodes) : []),
-          ...matchingBatches.map((b) => b.batchCode),
+          ...(invMatch?.batchCodes ?? []),
+          ...(stat ? Array.from(stat.acceptedBatchCodes) : []),
         ])
       )
-        .filter(Boolean)
+        .filter((c) => Boolean(c) && !c.startsWith('DEFICIT-'))
         .slice(0, 6);
-      const recipeDay = (str(r.updatedAt) || str(r.createdAt)).slice(0, 10);
-
-      if (recipeDay < cutoffDate && matchingBatches.length === 0 && hounslowSoldQty <= 0) {
-        return null;
-      }
 
       return {
         id,
         recipeCode: str(r.recipeCode, 'REC'),
         menuItem: str(r.name, 'Recipe'),
-        category: str(r.category, 'Central Kitchen'),
+        category: str(r.category, invMatch?.category || 'Central Kitchen'),
         yieldQty,
         yieldUnit,
         sellingPrice,
@@ -1609,8 +1656,8 @@ export async function getTrackingSnapshot(
         hounslowTotalSales,
         hounslowTotalCost,
         batchCodes: recentBatchCodes,
-        latestBatchId: matchingBatches[0]?.batchId,
         isActive: r.isActive !== false,
+        isCustom: isOpsCustom,
         components,
       };
     })

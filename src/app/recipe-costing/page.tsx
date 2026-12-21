@@ -17,7 +17,7 @@ import {
   Save,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
+import { useHounslowTracking, clearTrackingClientCache } from '@/lib/tracking/useHounslowTracking';
 import { HounslowRecipeCostRow, RecipeComponentCost } from '@/lib/tracking/types';
 
 interface EditableIngredientDraft {
@@ -165,7 +165,7 @@ export default function RecipeCostingPage() {
     setPickerItemId(currentInventory[0]?.id ?? '');
     setEditorDraft({
       id: r.id,
-      isNew: Boolean(r.isCustom),
+      isNew: false,
       menuItem: r.menuItem,
       recipeCode: r.recipeCode,
       category: r.category,
@@ -276,6 +276,7 @@ export default function RecipeCostingPage() {
         const err = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(err.error || 'Failed to save recipe');
       }
+      clearTrackingClientCache();
       await refresh();
       toast.success(`Recipe "${updatedRow.menuItem}" saved`, {
         description: `Cost/unit: £${updatedRow.costPerUnit.toFixed(2)} · Margin: ${updatedRow.grossMarginPct}%`,

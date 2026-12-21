@@ -58,6 +58,8 @@ export async function POST(request: NextRequest) {
         },
       ],
       sellingPrice: Number(body.sellingPrice) || 0,
+      opsOnly: true,
+      isCustom: true,
       createdAt: now,
       updatedAt: now,
     };
@@ -67,7 +69,7 @@ export async function POST(request: NextRequest) {
       fields[k] = encodeFirestoreValue(v);
     }
 
-    const res = await fetch(`${CK_FIRESTORE_BASE}/ck_recipes`, {
+    const res = await fetch(`${CK_FIRESTORE_BASE}/ops_recipes`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ fields }),

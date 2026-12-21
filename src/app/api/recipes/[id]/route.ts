@@ -48,7 +48,11 @@ export async function PATCH(
       maskParams.push('updateMask.fieldPaths=updatedAt');
     }
 
-    const url = `${CK_FIRESTORE_BASE}/ck_recipes/${encodeURIComponent(id)}?${maskParams.join('&')}`;
+    const opsCheck = await fetch(`${CK_FIRESTORE_BASE}/ops_recipes/${encodeURIComponent(id)}`, {
+      cache: 'no-store',
+    });
+    const targetCollection = opsCheck.ok ? 'ops_recipes' : 'ck_recipes';
+    const url = `${CK_FIRESTORE_BASE}/${targetCollection}/${encodeURIComponent(id)}?${maskParams.join('&')}`;
     const res = await fetch(url, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
