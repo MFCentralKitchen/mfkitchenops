@@ -116,6 +116,15 @@ export async function adjustInventoryStock(params: {
   }
 }
 
+export function computeJulianBatchCode(iso?: string): string {
+  const d = iso ? new Date(iso) : new Date();
+  const safe = Number.isNaN(d.getTime()) ? new Date() : d;
+  const start = new Date(safe.getFullYear(), 0, 0);
+  const diff = safe.getTime() - start.getTime();
+  const day = Math.floor(diff / (1000 * 60 * 60 * 24));
+  return `${String(safe.getFullYear()).slice(2)}${String(day).padStart(3, '0')}`;
+}
+
 export async function allocateOrderAcceptFefo(
   invoiceId: string,
   incomingItems?: unknown
@@ -123,19 +132,30 @@ export async function allocateOrderAcceptFefo(
   let rawItems: Record<string, unknown>[] = Array.isArray(incomingItems)
     ? (incomingItems as Record<string, unknown>[])
     : [];
+  let orderCreatedAt: string | undefined;
 
-  if (rawItems.length === 0) {
-    const invRes = await fetch(`${CK_FIRESTORE_BASE}/invoices/${encodeURIComponent(invoiceId)}`, {
-      cache: 'no-store',
-    });
-    if (!invRes.ok) return { items: [], allocatedCount: 0 };
+  const invRes = await fetch(`${CK_FIRESTORE_BASE}/invoices/${encodeURIComponent(invoiceId)}`, {
+    cache: 'no-store',
+  });
+  if (invRes.ok) {
     const invDoc = docToObject((await invRes.json()) as FirestoreDoc);
-    if (!invDoc || !Array.isArray(invDoc.items)) return { items: [], allocatedCount: 0 };
-    rawItems = invDoc.items as Record<string, unknown>[];
+    if (invDoc) {
+      orderCreatedAt = typeof invDoc.createdAt === 'string' ? invDoc.createdAt : undefined;
+      if (rawItems.length === 0 && Array.isArray(invDoc.items)) {
+        rawItems = invDoc.items as Record<string, unknown>[];
+      }
+    }
   }
 
-  const unprocessedExists = rawItems.some((it) => !it._stockProcessed && num(it.quantity) > 0);
-  if (!unprocessedExists) {
+  if (rawItems.length === 0) return { items: [], allocatedCount: 0 };
+
+  const missingBatchWork = rawItems.some((it) => {
+    const existingCodes = Array.isArray(it.batchCodes)
+      ? (it.batchCodes as unknown[]).map(String).filter(Boolean)
+      : [];
+    return existingCodes.length === 0 && num(it.quantity) > 0;
+  });
+  if (!missingBatchWork) {
     return { items: rawItems, allocatedCount: 0 };
   }
 
@@ -155,12 +175,18 @@ export async function allocateOrderAcceptFefo(
   }
 
   const now = new Date().toISOString();
+  const orderJulian = computeJulianBatchCode(orderCreatedAt || now);
   let allocatedCount = 0;
 
   const updatedItems: Record<string, unknown>[] = [];
   for (const it of rawItems) {
     const qty = num(it.quantity);
-    if (it._stockProcessed || qty <= 0) {
+    const existingCodes = Array.isArray(it.batchCodes)
+      ? (it.batchCodes as unknown[]).map(String).filter(Boolean)
+      : [];
+
+    // Rule: never touch items that already have batch codes assigned
+    if (existingCodes.length > 0 || qty <= 0) {
       updatedItems.push(it);
       continue;
     }
@@ -171,12 +197,27 @@ export async function allocateOrderAcceptFefo(
     const packTypeId = String(it.ckMappedPackingTypeId ?? sfItem?.ckMappedPackingTypeId ?? '').trim();
     const unitLabel = String(it.units ?? sfItem?.units ?? 'kg');
 
+    // Unmapped item without batch codes: auto-assign FIFO Julian calendar batch code from order received date
     if (!ckItemId) {
-      updatedItems.push(it);
+      allocatedCount += 1;
+      updatedItems.push({
+        ...it,
+        _stockProcessed: true,
+        batchCodes: [orderJulian],
+        batchAllocations: [
+          {
+            batchCode: orderJulian,
+            batchId: `${orderJulian}-${invoiceId.slice(-4)}`,
+            batchType: 'production',
+            quantity: qty,
+            source: 'fifo_julian_auto',
+          },
+        ],
+      });
       continue;
     }
 
-    // FEFO sort candidate production batches then GRN receipts
+    // FIFO sort candidate production batches then GRN receipts by received/created timestamp first
     const candidateBatches = batches
       .filter(
         (b) =>
@@ -185,22 +226,20 @@ export async function allocateOrderAcceptFefo(
           num(b.remainingYield) > 0
       )
       .sort((a, b) =>
-        String(a.expiryDate ?? '9999-12-31').localeCompare(String(b.expiryDate ?? '9999-12-31')) ||
-        String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? ''))
+        String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')) ||
+        String(a.expiryDate ?? '9999-12-31').localeCompare(String(b.expiryDate ?? '9999-12-31'))
       );
 
     const candidateGrns = stockIns
       .filter((si) => String(si.itemId ?? '') === ckItemId && num(si.quantityRaw) > 0)
       .sort((a, b) =>
-        String(a.expiryDate ?? '9999-12-31').localeCompare(String(b.expiryDate ?? '9999-12-31')) ||
-        String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? ''))
+        String(a.createdAt ?? a.deliveryDate ?? '').localeCompare(String(b.createdAt ?? b.deliveryDate ?? '')) ||
+        String(a.expiryDate ?? '9999-12-31').localeCompare(String(b.expiryDate ?? '9999-12-31'))
       );
 
     let remainingNeed = qty;
     const allocs: Record<string, unknown>[] = [];
-    const batchCodeSet = new Set<string>(
-      Array.isArray(it.batchCodes) ? (it.batchCodes as unknown[]).map(String) : []
-    );
+    const batchCodeSet = new Set<string>();
 
     for (const batch of candidateBatches) {
       if (remainingNeed <= 0) break;
@@ -208,7 +247,7 @@ export async function allocateOrderAcceptFefo(
       const take = Math.min(remainingNeed, avail);
       if (take <= 0) continue;
 
-      const bCode = String(batch.batchCode || batch.batchId || batch.id);
+      const bCode = String(batch.batchCode || batch.batchId || orderJulian);
       batch.remainingYield = Number((avail - take).toFixed(2));
       remainingNeed = Number((remainingNeed - take).toFixed(2));
       batchCodeSet.add(bCode);
@@ -241,7 +280,7 @@ export async function allocateOrderAcceptFefo(
       const take = Math.min(remainingNeed, avail);
       if (take <= 0) continue;
 
-      const gCode = String(grn.batchCode || grn.invoiceNumber || grn.id);
+      const gCode = String(grn.batchCode || grn.invoiceNumber || orderJulian);
       grn.quantityRaw = Number((avail - take).toFixed(2));
       remainingNeed = Number((remainingNeed - take).toFixed(2));
       batchCodeSet.add(gCode);
@@ -254,15 +293,16 @@ export async function allocateOrderAcceptFefo(
       });
     }
 
+    // If no existing CK/GRN batch matched, assign FIFO Julian calendar batch code from order received date
     if (remainingNeed > 0) {
-      const defCode = `DEFICIT-${ckItemId.slice(0, 6).toUpperCase()}`;
-      batchCodeSet.add(defCode);
+      const code = batchCodeSet.size === 0 ? orderJulian : `DEFICIT-${ckItemId.slice(0, 6).toUpperCase()}`;
+      batchCodeSet.add(code);
       allocs.push({
-        batchCode: defCode,
-        batchId: defCode,
-        batchType: 'deficit',
+        batchCode: code,
+        batchId: `${code}-${invoiceId.slice(-4)}`,
+        batchType: batchCodeSet.size === 1 && code === orderJulian ? 'production' : 'deficit',
         quantity: remainingNeed,
-        source: 'deficit',
+        source: code === orderJulian ? 'fifo_julian_auto' : 'deficit',
       });
     }
 

@@ -138,7 +138,7 @@ export default function PendingOrdersPage() {
           <div>
             <h2 className="section-title">Incoming App Orders ({pendingAppOrders.length})</h2>
             <p style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>
-              Orders placed from the restaurant app — click Accept to assign FEFO batch codes &amp; add to Inventory
+              Orders placed from the restaurant app — click Accept to assign Julian FIFO batch codes &amp; add to Inventory
             </p>
           </div>
         </div>
@@ -200,7 +200,7 @@ export default function PendingOrdersPage() {
                             </Link>
                           ))
                         ) : (
-                          <span className="badge badge-neutral">On Accept (FEFO)</span>
+                          <span className="badge badge-neutral">On Accept (Julian FIFO)</span>
                         )}
                       </div>
                     </td>
@@ -327,7 +327,7 @@ export default function PendingOrdersPage() {
                               </span>
                             ))
                           ) : (
-                            <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>FEFO assigned on accept</span>
+                            <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Julian FIFO on accept</span>
                           )}
                         </div>
                       </td>

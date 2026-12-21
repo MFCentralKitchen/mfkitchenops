@@ -23,7 +23,7 @@ export async function PATCH(
     const body = (await request.json()) as Record<string, unknown>;
 
     let allocatedBatchesCount = 0;
-    if (String(body.orderStatus ?? '').toLowerCase() === 'accepted') {
+    if (['accepted', 'shipped', 'delivered', 'received'].includes(String(body.orderStatus ?? '').toLowerCase())) {
       const alloc = await allocateOrderAcceptFefo(id, body.items);
       allocatedBatchesCount = alloc.allocatedCount;
       if (alloc.items.length > 0 && alloc.allocatedCount > 0) {
