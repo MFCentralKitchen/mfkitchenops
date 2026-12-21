@@ -49,7 +49,7 @@ export async function POST(request: NextRequest) {
       fields[k] = encodeFirestoreValue(v);
     }
 
-    const res = await fetch(`${CK_FIRESTORE_BASE}/ops_inventory_items`, {
+    const res = await fetch(`${CK_FIRESTORE_BASE}/ops_inventory_items?documentId=${encodeURIComponent(docId)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ fields }),

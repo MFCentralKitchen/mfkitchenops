@@ -64,11 +64,15 @@ export function parseValue(val?: FirestoreValue): unknown {
 
 export function docToObject(doc?: FirestoreDoc): Record<string, unknown> | null {
   if (!doc || !doc.name) return null;
-  const id = doc.name.split('/').pop() ?? '';
-  const obj: Record<string, unknown> = { id };
+  const docId = doc.name.split('/').pop() ?? '';
+  const obj: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(doc.fields ?? {})) {
     obj[k] = parseValue(v);
   }
+  if (obj.id && obj.id !== docId) {
+    obj.innerId = obj.id;
+  }
+  obj.id = docId;
   return obj;
 }
 
@@ -985,7 +989,9 @@ export async function getTrackingSnapshot(
       : Number(Math.max(0, acceptedQty - wastedQty).toFixed(2));
     const soldQuantity = num(s.soldQuantity);
     const sellingPrice = num(s.price || ckItem?.topLevelSellingPrice);
-    const costPerUnit = num(ckItem?.topLevelCostPrice) || Number((sellingPrice * 0.68).toFixed(2));
+    const costPerUnit = Boolean(s.opsOnly || s.manualEntry)
+      ? num(s.costPrice) || sellingPrice
+      : num(ckItem?.topLevelCostPrice) || Number((sellingPrice * 0.68).toFixed(2));
     const ckStockBase = num(ckItem?.stockBase);
     const baseUnitType = str(ckItem?.baseUnitType, 'kg');
     const unitLabel = str(s.units, 'Units');
