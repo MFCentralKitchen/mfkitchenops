@@ -60,6 +60,9 @@ export default function InventoryPage() {
     availableQuantity: 0,
     price: 0,
     soldQuantity: 0,
+    ckMappedItemId: '',
+    ckMappedPackingTypeId: '',
+    syncCkStock: true,
     isActive: true,
   });
   const [savingEdit, setSavingEdit] = useState(false);
@@ -74,6 +77,8 @@ export default function InventoryPage() {
     units: 'kg',
     availableQuantity: 0,
     price: 0,
+    ckMappedItemId: '',
+    ckMappedPackingTypeId: '',
     isActive: true,
   });
   const [savingAdd, setSavingAdd] = useState(false);
@@ -85,6 +90,7 @@ export default function InventoryPage() {
   const [editingCatName, setEditingCatName] = useState('');
   const [savingCat, setSavingCat] = useState(false);
 
+  const ckCatalog = data?.ckInventoryCatalog ?? [];
   const inventoryData = data?.inventory ?? [];
   const storeCategories = data?.storeCategories ?? [];
   const pendingOrders = useMemo(
@@ -129,6 +135,9 @@ export default function InventoryPage() {
       availableQuantity: item.availableQuantity,
       price: item.sellingPrice,
       soldQuantity: item.soldQuantity,
+      ckMappedItemId: item.ckItemId || '',
+      ckMappedPackingTypeId: item.ckMappedPackingTypeId || '',
+      syncCkStock: true,
       isActive: item.isActive,
     });
   };
@@ -137,10 +146,27 @@ export default function InventoryPage() {
     if (!editItem) return;
     setSavingEdit(true);
     try {
+      const syncCkStockDelta =
+        editForm.syncCkStock && editForm.ckMappedItemId
+          ? Number(editForm.availableQuantity) - editItem.availableQuantity
+          : 0;
       const res = await fetch(`/api/inventory/${encodeURIComponent(editItem.id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(editForm),
+        body: JSON.stringify({
+          title: editForm.title,
+          brand: editForm.brand,
+          vendor: editForm.vendor,
+          categoryId: editForm.categoryId,
+          units: editForm.units,
+          availableQuantity: editForm.availableQuantity,
+          price: editForm.price,
+          soldQuantity: editForm.soldQuantity,
+          ckMappedItemId: editForm.ckMappedItemId || null,
+          ckMappedPackingTypeId: editForm.ckMappedPackingTypeId || null,
+          syncCkStockDelta,
+          isActive: editForm.isActive,
+        }),
       });
       if (!res.ok) {
         const err = (await res.json().catch(() => ({}))) as { error?: string };
@@ -203,6 +229,8 @@ export default function InventoryPage() {
         units: 'kg',
         availableQuantity: 0,
         price: 0,
+        ckMappedItemId: '',
+        ckMappedPackingTypeId: '',
         isActive: true,
       });
       await refresh();
@@ -745,17 +773,55 @@ export default function InventoryPage() {
                   onChange={(e) => setEditForm({ ...editForm, soldQuantity: Number(e.target.value) })}
                 />
               </div>
+              <div>
+                <label className="label-text block mb-1">Map to CK Inventory (`ck_inventory`)</label>
+                <select
+                  className="input-field"
+                  value={editForm.ckMappedItemId}
+                  onChange={(e) => setEditForm({ ...editForm, ckMappedItemId: e.target.value, ckMappedPackingTypeId: '' })}
+                >
+                  <option value="">-- Unmapped --</option>
+                  {ckCatalog.map((ck) => (
+                    <option key={ck.id} value={ck.id}>{ck.name} ({ck.itemCode})</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="label-text block mb-1">Recipe Packing Type</label>
+                <select
+                  className="input-field"
+                  value={editForm.ckMappedPackingTypeId}
+                  onChange={(e) => setEditForm({ ...editForm, ckMappedPackingTypeId: e.target.value })}
+                >
+                  <option value="">-- Bulk / Default Unit --</option>
+                  {(ckCatalog.find((c) => c.id === editForm.ckMappedItemId)?.packingTypes ?? []).map((pt) => (
+                    <option key={pt.id} value={pt.id}>{pt.name}</option>
+                  ))}
+                </select>
+              </div>
             </div>
 
-            <div className="flex items-center justify-between">
-              <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={editForm.isActive}
-                  onChange={(e) => setEditForm({ ...editForm, isActive: e.target.checked })}
-                />
-                Active in Storefront
-              </label>
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div className="flex items-center gap-4">
+                <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editForm.isActive}
+                    onChange={(e) => setEditForm({ ...editForm, isActive: e.target.checked })}
+                  />
+                  Active in Storefront
+                </label>
+                {editForm.ckMappedItemId && (
+                  <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editForm.syncCkStock}
+                      onChange={(e) => setEditForm({ ...editForm, syncCkStock: e.target.checked })}
+                    />
+                    Sync qty delta to CK stock
+                  </label>
+                )}
+              </div>
               <div className="flex gap-2">
                 <button type="button" className="btn-secondary" onClick={() => setEditItem(null)}>Cancel</button>
                 <button type="button" className="btn-primary" disabled={savingEdit} onClick={() => void handleSaveEdit()}>
@@ -832,6 +898,32 @@ export default function InventoryPage() {
                   value={addForm.price}
                   onChange={(e) => setAddForm({ ...addForm, price: Number(e.target.value) })}
                 />
+              </div>
+              <div>
+                <label className="label-text block mb-1">Map to CK Inventory (`ck_inventory`)</label>
+                <select
+                  className="input-field"
+                  value={addForm.ckMappedItemId}
+                  onChange={(e) => setAddForm({ ...addForm, ckMappedItemId: e.target.value, ckMappedPackingTypeId: '' })}
+                >
+                  <option value="">-- Unmapped --</option>
+                  {ckCatalog.map((ck) => (
+                    <option key={ck.id} value={ck.id}>{ck.name} ({ck.itemCode})</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="label-text block mb-1">Recipe Packing Type</label>
+                <select
+                  className="input-field"
+                  value={addForm.ckMappedPackingTypeId}
+                  onChange={(e) => setAddForm({ ...addForm, ckMappedPackingTypeId: e.target.value })}
+                >
+                  <option value="">-- Bulk / Default Unit --</option>
+                  {(ckCatalog.find((c) => c.id === addForm.ckMappedItemId)?.packingTypes ?? []).map((pt) => (
+                    <option key={pt.id} value={pt.id}>{pt.name}</option>
+                  ))}
+                </select>
               </div>
             </div>
 

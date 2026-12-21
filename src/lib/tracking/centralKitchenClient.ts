@@ -14,6 +14,7 @@ import {
   HounslowTrackingSnapshot,
   HounslowWastageRow,
   JourneyStep,
+  MenuMappingRow,
   RestaurantComparisonRow,
   RestaurantOption,
   TraceNode,
@@ -360,6 +361,22 @@ export async function getTrackingSnapshot(
     categoryNameById.set(str(c.id), str(c.category || c.name || 'Uncategorized'));
   }
 
+  const packingTypesByProducedId = new Map<
+    string,
+    { id: string; name: string; totalBaseMultiplier: number }[]
+  >();
+  for (const r of recipeDocs) {
+    const prodId = str(r.producedItemId);
+    if (!prodId || !Array.isArray(r.packingTypes)) continue;
+    const pts = (r.packingTypes as Record<string, unknown>[]).map((p) => ({
+      id: str(p.id),
+      name: str(p.name, 'Pack'),
+      totalBaseMultiplier: num(p.totalBaseMultiplier, 1000),
+    }));
+    const existing = packingTypesByProducedId.get(prodId) ?? [];
+    packingTypesByProducedId.set(prodId, [...existing, ...pts]);
+  }
+
   const ckInvById = new Map<string, Record<string, unknown>>();
   const ckInventoryCatalog: CKInventoryOption[] = [];
   for (const item of ckInvDocs) {
@@ -373,6 +390,7 @@ export async function getTrackingSnapshot(
       stockBase: num(item.stockBase),
       actualPriceBase: num(item.actualPriceBase),
       topLevelCostPrice: num(item.topLevelCostPrice),
+      packingTypes: packingTypesByProducedId.get(id) ?? [],
     });
   }
   ckInventoryCatalog.sort((a, b) => a.name.localeCompare(b.name));
@@ -912,7 +930,7 @@ export async function getTrackingSnapshot(
       (ckId ? scopedItemStats.get(ckId) : undefined) ??
       scopedItemStats.get(title.toLowerCase());
 
-    if (!ckId && !stat) continue;
+    if (!ckId && !stat && !Boolean(s.manualEntry)) continue;
 
     const ckItem = ckId ? ckInvById.get(ckId) : undefined;
     const availableQuantity = num(s.availableQuantity);
@@ -964,6 +982,7 @@ export async function getTrackingSnapshot(
       categoryId: str(s.categoryId) || undefined,
       isActive: s.isActive !== false,
       ckItemId: ckId,
+      ckMappedPackingTypeId: str(s.ckMappedPackingTypeId) || undefined,
       storefrontItemId: rowKey,
       availableQuantity,
       soldQuantity,
@@ -1503,6 +1522,57 @@ export async function getTrackingSnapshot(
     orders,
     batches,
     inventory,
+    menuCatalog: storeItemDocs
+      .map((s): MenuMappingRow => {
+        const rowKey = str(s.id);
+        const title = str(s.title, 'Menu Item').trim();
+        const ckId = str(s.ckMappedItemId) || undefined;
+        const packId = str(s.ckMappedPackingTypeId) || undefined;
+        const ckItem = ckId ? ckInvById.get(ckId) : undefined;
+        const packList = ckId ? packingTypesByProducedId.get(ckId) ?? [] : [];
+        const packType = packId ? packList.find((p) => p.id === packId) : undefined;
+        const stat =
+          (ckId ? scopedItemStats.get(ckId) : undefined) ??
+          scopedItemStats.get(title.toLowerCase());
+        const batchSet = new Set<string>();
+        stat?.batchCodes.forEach((c) => batchSet.add(c));
+        if (ckId) {
+          productionRecords
+            .filter((b) => b.itemId === ckId && b.batchCode)
+            .slice(0, 4)
+            .forEach((b) => batchSet.add(b.batchCode));
+          rawGrnRecords
+            .filter((b) => b.itemId === ckId && b.batchCode)
+            .slice(0, 2)
+            .forEach((b) => batchSet.add(b.batchCode));
+        }
+        return {
+          id: rowKey,
+          sku: str(ckItem?.itemCode, `SF-${rowKey.slice(0, 6).toUpperCase()}`),
+          title,
+          brand: str(s.brand, 'Madras Flavours'),
+          vendor: str(s.vendor, 'Madras Flavours'),
+          categoryId: str(s.categoryId),
+          category: categoryNameById.get(str(s.categoryId)) ?? 'General',
+          units: str(s.units, 'Each'),
+          availableQuantity: num(s.availableQuantity),
+          soldQuantity: num(s.soldQuantity),
+          price: num(s.price || ckItem?.topLevelSellingPrice),
+          isActive: s.isActive !== false,
+          isMapped: Boolean(ckId),
+          ckMappedItemId: ckId,
+          ckMappedItemCode: ckItem ? str(ckItem.itemCode) : undefined,
+          ckMappedItemName: ckItem ? str(ckItem.name) : undefined,
+          ckMappedPackingTypeId: packId,
+          ckMappedPackingTypeName: packType?.name,
+          ckStockBase: num(ckItem?.stockBase),
+          baseUnitType: str(ckItem?.baseUnitType, 'kg'),
+          orderedQty: stat?.qty ?? 0,
+          orderedValue: Number((stat?.value ?? 0).toFixed(2)),
+          linkedBatchCodes: Array.from(batchSet),
+        };
+      })
+      .sort((a, b) => Number(a.isMapped) - Number(b.isMapped) || a.title.localeCompare(b.title)),
     recipes,
     journeys,
     wastage,

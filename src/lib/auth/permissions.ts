@@ -10,6 +10,7 @@ export type ModuleKey =
   | 'invoices'
   | 'consolidated_invoices'
   | 'inventory'
+  | 'menu_mapping'
   | 'wastage'
   | 'recipe_costing'
   | 'profitability'
@@ -32,6 +33,7 @@ export const ROLE_PERMISSIONS: Record<RoleKey, Set<ModuleKey>> = {
     'invoices',
     'consolidated_invoices',
     'inventory',
+    'menu_mapping',
     'wastage',
     'recipe_costing',
     'profitability',
@@ -53,6 +55,7 @@ export const ROLE_PERMISSIONS: Record<RoleKey, Set<ModuleKey>> = {
     'invoices',
     'consolidated_invoices',
     'inventory',
+    'menu_mapping',
     'wastage',
     'recipe_costing',
     'profitability',
@@ -65,6 +68,7 @@ export const ROLE_PERMISSIONS: Record<RoleKey, Set<ModuleKey>> = {
     'dashboard',
     'production',
     'inventory',
+    'menu_mapping',
     'wastage',
     'recipe_costing',
     'batch_genealogy',
@@ -88,6 +92,7 @@ export const ROLE_PERMISSIONS: Record<RoleKey, Set<ModuleKey>> = {
     'invoices',
     'consolidated_invoices',
     'inventory',
+    'menu_mapping',
     'wastage',
     'recipe_costing',
     'batch_genealogy',
@@ -104,6 +109,7 @@ export function moduleForPath(pathname: string): ModuleKey {
   if (pathname.startsWith('/epos-orders')) return 'epos_orders';
   if (pathname.startsWith('/invoices')) return 'invoices';
   if (pathname.startsWith('/consolidated-invoices')) return 'consolidated_invoices';
+  if (pathname.startsWith('/menu-mapping')) return 'menu_mapping';
   if (pathname.startsWith('/inventory')) return 'inventory';
   if (pathname.startsWith('/wastage')) return 'wastage';
   if (pathname.startsWith('/recipe-costing')) return 'recipe_costing';

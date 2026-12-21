@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   CK_FIRESTORE_BASE,
+  docToObject,
   encodeFirestoreValue,
+  fetchCollection,
+  FirestoreDoc,
   FirestoreValue,
   invalidateTrackingCache,
 } from '@/lib/tracking/centralKitchenClient';
@@ -30,6 +33,8 @@ export async function PATCH(
       'availableQuantity',
       'price',
       'soldQuantity',
+      'ckMappedItemId',
+      'ckMappedPackingTypeId',
       'isActive',
       'updatedAt',
     ];
@@ -66,6 +71,57 @@ export async function PATCH(
         { error: `Inventory update failed (${res.status}): ${errText}` },
         { status: res.status }
       );
+    }
+
+    // Optional bidirectional stock sync back to Central Kitchen (ck_inventory.stockBase)
+    const syncDelta = Number(body.syncCkStockDelta ?? 0);
+    const mappedCkId = body.ckMappedItemId ? String(body.ckMappedItemId) : '';
+    const mappedPackId = body.ckMappedPackingTypeId ? String(body.ckMappedPackingTypeId) : '';
+    if (syncDelta !== 0 && mappedCkId) {
+      try {
+        const ckRes = await fetch(`${CK_FIRESTORE_BASE}/ck_inventory/${encodeURIComponent(mappedCkId)}`, {
+          cache: 'no-store',
+        });
+        if (ckRes.ok) {
+          const ckDoc = docToObject((await ckRes.json()) as FirestoreDoc);
+          if (ckDoc) {
+            let multiplier = 1;
+            const baseType = String(ckDoc.baseUnitType ?? 'kg').toLowerCase();
+            if (mappedPackId) {
+              const recipes = await fetchCollection('ck_recipes', 200).catch(() => []);
+              for (const rec of recipes) {
+                if (rec.producedItemId === mappedCkId && Array.isArray(rec.packingTypes)) {
+                  const pt = (rec.packingTypes as Record<string, unknown>[]).find(
+                    (p) => String(p.id) === mappedPackId
+                  );
+                  if (pt && Number(pt.totalBaseMultiplier) > 0) {
+                    multiplier = Number(pt.totalBaseMultiplier);
+                    break;
+                  }
+                }
+              }
+            } else if (baseType === 'kg' || baseType === 'l') {
+              multiplier = 1000;
+            }
+            const nextStockBase = Number(ckDoc.stockBase ?? 0) + syncDelta * multiplier;
+            await fetch(
+              `${CK_FIRESTORE_BASE}/ck_inventory/${encodeURIComponent(mappedCkId)}?updateMask.fieldPaths=stockBase&updateMask.fieldPaths=updatedAt`,
+              {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  fields: {
+                    stockBase: encodeFirestoreValue(nextStockBase),
+                    updatedAt: encodeFirestoreValue(new Date().toISOString()),
+                  },
+                }),
+              }
+            );
+          }
+        }
+      } catch (syncErr) {
+        console.warn('[api/inventory PATCH] CK stock sync skipped:', syncErr);
+      }
     }
 
     invalidateTrackingCache();

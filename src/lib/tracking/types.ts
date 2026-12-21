@@ -31,6 +31,33 @@ export interface CKInventoryOption {
   stockBase: number;
   actualPriceBase: number;
   topLevelCostPrice: number;
+  packingTypes: { id: string; name: string; totalBaseMultiplier: number }[];
+}
+
+export interface MenuMappingRow {
+  id: string;
+  sku: string;
+  title: string;
+  brand: string;
+  vendor: string;
+  categoryId: string;
+  category: string;
+  units: string;
+  availableQuantity: number;
+  soldQuantity: number;
+  price: number;
+  isActive: boolean;
+  isMapped: boolean;
+  ckMappedItemId?: string;
+  ckMappedItemCode?: string;
+  ckMappedItemName?: string;
+  ckMappedPackingTypeId?: string;
+  ckMappedPackingTypeName?: string;
+  ckStockBase: number;
+  baseUnitType: string;
+  orderedQty: number;
+  orderedValue: number;
+  linkedBatchCodes: string[];
 }
 
 export interface HounslowBatchAllocation {
@@ -161,6 +188,7 @@ export interface HounslowInventoryRow {
   categoryId?: string;
   isActive: boolean;
   ckItemId?: string;
+  ckMappedPackingTypeId?: string;
   storefrontItemId?: string;
   availableQuantity: number;
   soldQuantity: number;
@@ -345,6 +373,7 @@ export interface HounslowTrackingSnapshot {
   restaurants: RestaurantOption[];
   restaurantComparison: RestaurantComparisonRow[];
   ckInventoryCatalog: CKInventoryOption[];
+  menuCatalog: MenuMappingRow[];
   storeCategories: { id: string; name: string }[];
   fetchedAt: string;
   summary: HounslowTrackingSummary;
