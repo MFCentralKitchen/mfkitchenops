@@ -7,6 +7,7 @@ import {
 } from '@/lib/tracking/centralKitchenClient';
 import { SESSION_COOKIE_NAME, verifySessionToken } from '@/lib/auth/sessionCookie';
 import { recordAuditLog } from '@/lib/tracking/auditLogger';
+import { allocateOrderAcceptFefo } from '@/lib/tracking/stockSync';
 
 export async function PATCH(
   request: NextRequest,
@@ -20,6 +21,15 @@ export async function PATCH(
   try {
     const { id } = await context.params;
     const body = (await request.json()) as Record<string, unknown>;
+
+    let allocatedBatchesCount = 0;
+    if (String(body.orderStatus ?? '').toLowerCase() === 'accepted') {
+      const alloc = await allocateOrderAcceptFefo(id, body.items);
+      allocatedBatchesCount = alloc.allocatedCount;
+      if (alloc.items.length > 0 && alloc.allocatedCount > 0) {
+        body.items = alloc.items;
+      }
+    }
 
     const allowedKeys = [
       'orderStatus',
@@ -76,10 +86,10 @@ export async function PATCH(
       module: 'Orders & Invoices',
       entity: `Invoice ${id}`,
       entityId: id,
-      details: `Updated fields: ${Object.keys(fields).join(', ')}`,
+      details: `Updated fields: ${Object.keys(fields).join(', ')}${allocatedBatchesCount > 0 ? ` · FEFO allocated ${allocatedBatchesCount} line(s)` : ''}`,
       severity: 'info',
     });
-    return NextResponse.json({ ok: true, id });
+    return NextResponse.json({ ok: true, id, allocatedBatchesCount });
   } catch (err) {
     console.error('Error updating invoice:', err);
     return NextResponse.json(

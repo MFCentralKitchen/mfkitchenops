@@ -169,6 +169,21 @@ async function resolveFirebaseSessionUser(fbUser: FirebaseUser): Promise<Session
   };
 }
 
+export interface LocationChoice {
+  id: string;
+  name: string;
+  email: string;
+}
+
+export class LocationSelectionRequiredError extends Error {
+  choices: LocationChoice[];
+  constructor(choices: LocationChoice[]) {
+    super('Multiple restaurant outlets match these credentials.');
+    this.name = 'LocationSelectionRequiredError';
+    this.choices = choices;
+  }
+}
+
 interface AuthContextValue {
   user: SessionUser | null;
   ready: boolean;
@@ -176,7 +191,12 @@ interface AuthContextValue {
   lockedRestaurantId: string | null;
   selectedRestaurantId: string;
   setSelectedRestaurantId: (id: string) => void;
-  loginWithEmail: (email: string, password: string, rememberMe?: boolean) => Promise<SessionUser>;
+  loginWithEmail: (
+    email: string,
+    password: string,
+    rememberMe?: boolean,
+    restaurantId?: string
+  ) => Promise<SessionUser>;
   sendPasswordReset: (email: string) => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -277,7 +297,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const loginWithEmail = useCallback(
-    async (email: string, password: string, rememberMe = true): Promise<SessionUser> => {
+    async (
+      email: string,
+      password: string,
+      rememberMe = true,
+      restaurantId?: string
+    ): Promise<SessionUser> => {
       const trimmed = email.trim();
 
       // Try server-side restaurant/CK credential verification first if not a superadmin email,
@@ -322,13 +347,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: trimmed, password, rememberMe }),
+        body: JSON.stringify({ email: trimmed, password, rememberMe, restaurantId }),
       });
 
       const body = (await res.json().catch(() => ({}))) as {
         user?: SessionUser;
+        requiresLocationPick?: boolean;
+        choices?: LocationChoice[];
         error?: string;
       };
+      if (body.requiresLocationPick && Array.isArray(body.choices) && body.choices.length > 0) {
+        throw new LocationSelectionRequiredError(body.choices);
+      }
       if (!res.ok || !body.user) {
         throw new Error(body.error || 'Invalid email or password.');
       }

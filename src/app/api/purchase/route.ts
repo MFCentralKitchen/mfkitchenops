@@ -8,6 +8,7 @@ import {
   runQuery,
 } from '@/lib/tracking/centralKitchenClient';
 import { recordAuditLog } from '@/lib/tracking/auditLogger';
+import { adjustInventoryStock } from '@/lib/tracking/stockSync';
 import { SESSION_COOKIE_NAME, verifySessionToken } from '@/lib/auth/sessionCookie';
 
 export const dynamic = 'force-dynamic';
@@ -153,6 +154,11 @@ export async function POST(request: NextRequest) {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ fields: grnFields }),
+        });
+        await adjustInventoryStock({
+          ckItemId: String(l.itemId ?? l.sku ?? '') || undefined,
+          deltaDisplayQty: qty,
+          unit: String(l.unit ?? 'kg'),
         });
       }
 

@@ -1,5 +1,13 @@
-import { NextResponse } from 'next/server';
-import { fetchCollection } from '@/lib/tracking/centralKitchenClient';
+import { NextRequest, NextResponse } from 'next/server';
+import {
+  CK_FIRESTORE_BASE,
+  encodeFirestoreValue,
+  fetchCollection,
+  FirestoreValue,
+  invalidateTrackingCache,
+} from '@/lib/tracking/centralKitchenClient';
+import { recordAuditLog } from '@/lib/tracking/auditLogger';
+import { SESSION_COOKIE_NAME, verifySessionToken } from '@/lib/auth/sessionCookie';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,6 +28,7 @@ export async function GET() {
         location: 'All Locations',
         status: 'active' as const,
         source: 'Firebase Auth',
+        collection: 'readonly',
       },
       ...adminUsers.map((a) => ({
         id: String(a.id),
@@ -27,8 +36,9 @@ export async function GET() {
         email: String(a.email || a.userName || ''),
         role: String(a.role || '').toLowerCase() === 'superadmin' ? 'SaaS Super Admin' : 'Kitchen Manager',
         location: 'All Locations',
-        status: 'active' as const,
+        status: (String(a.status || 'active').toLowerCase() === 'inactive' ? 'inactive' : 'active') as 'active' | 'inactive',
         source: 'Central Kitchen Admin',
+        collection: 'adminUsers',
       })),
       ...ckUsers.map((c) => ({
         id: String(c.id),
@@ -36,8 +46,9 @@ export async function GET() {
         email: String(c.email || c.userName || ''),
         role: String(c.role || '').toLowerCase() === 'chef' ? 'Central Kitchen Staff' : 'Central Kitchen Manager',
         location: 'Central Kitchen',
-        status: 'active' as const,
+        status: (String(c.status || 'active').toLowerCase() === 'inactive' ? 'inactive' : 'active') as 'active' | 'inactive',
         source: 'Central Kitchen',
+        collection: 'ck_users',
       })),
       ...users.map((u) => {
         const rName = String(u.restaurantName || u.name || 'Restaurant').trim();
@@ -50,6 +61,7 @@ export async function GET() {
           location: isCpu ? 'Central Kitchen' : rName,
           status: (String(u.status || 'active').toLowerCase() === 'inactive' ? 'inactive' : 'active') as 'active' | 'inactive',
           source: 'Restaurant Account',
+          collection: 'users',
         };
       }),
     ];
@@ -58,5 +70,84 @@ export async function GET() {
   } catch (err) {
     console.error('Error fetching users:', err);
     return NextResponse.json({ error: 'Failed to load users' }, { status: 500 });
+  }
+}
+
+export async function POST(request: NextRequest) {
+  const session = verifySessionToken(request.cookies.get(SESSION_COOKIE_NAME)?.value);
+  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  if (session.roleKey !== 'superadmin' && session.roleKey !== 'kitchen_admin') {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
+
+  try {
+    const body = (await request.json()) as {
+      name?: string;
+      email?: string;
+      password?: string;
+      roleType?: 'restaurant' | 'ck_admin' | 'ck_chef';
+      restaurantName?: string;
+    };
+
+    const name = String(body.name ?? '').trim();
+    const email = String(body.email ?? '').trim().toLowerCase();
+    const password = String(body.password ?? '').trim();
+    if (!name || !email || !password) {
+      return NextResponse.json({ error: 'Name, email, and password are required' }, { status: 400 });
+    }
+
+    const now = new Date().toISOString();
+    const roleType = body.roleType || 'restaurant';
+
+    if (roleType === 'ck_admin' || roleType === 'ck_chef') {
+      const fields: Record<string, FirestoreValue> = {
+        displayName: encodeFirestoreValue(name),
+        userName: encodeFirestoreValue(email),
+        email: encodeFirestoreValue(email),
+        password: encodeFirestoreValue(password),
+        role: encodeFirestoreValue(roleType === 'ck_chef' ? 'chef' : 'admin'),
+        status: encodeFirestoreValue('active'),
+        createdAt: encodeFirestoreValue(now),
+      };
+      const res = await fetch(`${CK_FIRESTORE_BASE}/ck_users`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fields }),
+      });
+      if (!res.ok) return NextResponse.json({ error: 'Failed to create CK account' }, { status: res.status });
+    } else {
+      const restaurantName = String(body.restaurantName || name).trim();
+      const fields: Record<string, FirestoreValue> = {
+        name: encodeFirestoreValue(name),
+        restaurantName: encodeFirestoreValue(restaurantName),
+        email: encodeFirestoreValue(email),
+        password: encodeFirestoreValue(password),
+        status: encodeFirestoreValue('active'),
+        createdAt: encodeFirestoreValue(now),
+      };
+      const res = await fetch(`${CK_FIRESTORE_BASE}/users`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fields }),
+      });
+      if (!res.ok) return NextResponse.json({ error: 'Failed to create restaurant user' }, { status: res.status });
+    }
+
+    invalidateTrackingCache();
+    void recordAuditLog({
+      user: session.name,
+      userRole: session.role,
+      action: 'USER_CREATED',
+      module: 'Users & Permissions',
+      entity: 'UserAccount',
+      entityId: email,
+      details: `Created ${roleType} user "${name}" (${email})`,
+      restaurant: body.restaurantName || 'Central Kitchen',
+    });
+
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    console.error('Error creating user:', err);
+    return NextResponse.json({ error: 'Failed to create user' }, { status: 500 });
   }
 }

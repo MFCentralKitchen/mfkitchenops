@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { X, ShoppingCart, AlertTriangle, CheckCircle, ExternalLink, Save } from 'lucide-react';
 import { toast } from 'sonner';
 import { HounslowOrder, HounslowOrderLine } from '@/lib/tracking/types';
+import { calculateUnitPricing, inferPackMultiplierBase } from '@/lib/units/unitConversion';
 import StatusBadge from '@/components/ui/StatusBadge';
 
 interface EPOSOrderDetailPanelProps {
@@ -230,8 +231,18 @@ export default function EPOSOrderDetailPanel({ order, open, onClose, onUpdated }
                           style={{ padding: '5px 8px', fontSize: 12 }}
                           value={UNIT_CHOICES.includes(line.units) ? line.units : 'Other'}
                           onChange={(e) => {
+                            const nextUnit = e.target.value;
+                            const mult = inferPackMultiplierBase(line.title, line.units, 'kg');
+                            const pricing = calculateUnitPricing({
+                              primaryPrice: Number(line.price) || 0,
+                              primaryUnit: line.units || 'kg',
+                              selectedQty: 1,
+                              selectedUnit: nextUnit,
+                              packMultiplierBase: mult,
+                              baseUnitType: nextUnit.toLowerCase() === 'l' || nextUnit.toLowerCase() === 'ml' ? 'l' : 'kg',
+                            });
                             const next = [...editItems];
-                            next[idx] = { ...line, units: e.target.value };
+                            next[idx] = { ...line, units: nextUnit, price: Number(pricing.unitPriceInSelected.toFixed(4)) };
                             setEditItems(next);
                           }}
                         >

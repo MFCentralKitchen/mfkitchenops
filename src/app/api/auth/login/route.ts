@@ -23,6 +23,7 @@ export async function POST(request: NextRequest) {
       email?: string;
       password?: string;
       rememberMe?: boolean;
+      restaurantId?: string;
     };
     const identifier = (body.email ?? '').trim().toLowerCase();
     const password = body.password ?? '';
@@ -71,6 +72,7 @@ export async function POST(request: NextRequest) {
     // 2. Check Central Kitchen ck_users (admin / chef)
     if (!matched) {
       for (const c of ckUsers) {
+        if (String(c.status ?? 'active').toLowerCase() === 'inactive') continue;
         const uName = String(c.userName ?? '').trim().toLowerCase();
         const email = String(c.email ?? '').trim().toLowerCase();
         const pwd = String(c.password ?? '');
@@ -100,15 +102,30 @@ export async function POST(request: NextRequest) {
     // 3. Check Restaurant accounts in mf-central-kitchen `users`
     if (!matched) {
       const matchingDocs = users.filter((u) => {
+        if (String(u.status ?? 'active').toLowerCase() === 'inactive') return false;
         const email = String(u.email ?? '').trim().toLowerCase();
         const pwd = String(u.password ?? '');
         return email === identifier && pwd === password;
       });
 
+      if (matchingDocs.length > 1 && !body.restaurantId) {
+        return NextResponse.json({
+          requiresLocationPick: true,
+          choices: matchingDocs.map((d) => ({
+            id: String(d.id),
+            name: String(d.restaurantName || d.name || 'Restaurant').trim(),
+            email: String(d.email ?? identifier).trim().toLowerCase(),
+          })),
+        });
+      }
+
       if (matchingDocs.length > 0) {
-        // Prefer Madras Flavours Hounslow if multiple share catering@madrasflavours.co.uk
         const chosen =
-          matchingDocs.find((d) => String(d.id) === 'siwJnQooDjEYtCJ7elZT') ?? matchingDocs[0];
+          (body.restaurantId
+            ? matchingDocs.find((d) => String(d.id) === body.restaurantId)
+            : undefined) ??
+          matchingDocs.find((d) => String(d.id) === 'siwJnQooDjEYtCJ7elZT') ??
+          matchingDocs[0];
         const rId = String(chosen.id);
         const rName = String(chosen.restaurantName || chosen.name || 'Restaurant').trim();
         const isCpu = rId === 'X2GUykwaUnfi8nHiBsaE' || rName.toUpperCase() === 'MF CPU';

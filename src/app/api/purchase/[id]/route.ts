@@ -6,6 +6,7 @@ import {
   invalidateTrackingCache,
 } from '@/lib/tracking/centralKitchenClient';
 import { recordAuditLog } from '@/lib/tracking/auditLogger';
+import { adjustInventoryStock } from '@/lib/tracking/stockSync';
 import { SESSION_COOKIE_NAME, verifySessionToken } from '@/lib/auth/sessionCookie';
 
 export async function PATCH(
@@ -89,6 +90,11 @@ export async function PATCH(
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ fields: grnFields }),
+      });
+      await adjustInventoryStock({
+        ckItemId: l.itemId || l.sku,
+        deltaDisplayQty: l.receivedQty,
+        unit: l.unit,
       });
     }
 

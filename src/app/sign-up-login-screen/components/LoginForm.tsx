@@ -3,9 +3,9 @@
 import React, { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useRouter } from 'next/navigation';
-import { Eye, EyeOff, LogIn, AlertCircle } from 'lucide-react';
+import { Eye, EyeOff, LogIn, AlertCircle, MapPin } from 'lucide-react';
 import { toast } from 'sonner';
-import { useAuth } from '@/contexts/AuthContext';
+import { LocationChoice, LocationSelectionRequiredError, useAuth } from '@/contexts/AuthContext';
 
 interface LoginFormValues {
   email: string;
@@ -42,6 +42,8 @@ export default function LoginForm() {
   const [isLoading, setIsLoading] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const [locationChoices, setLocationChoices] = useState<LocationChoice[] | null>(null);
+  const [selectedOutletId, setSelectedOutletId] = useState('');
 
   const {
     register,
@@ -62,11 +64,22 @@ export default function LoginForm() {
     setIsLoading(true);
     setLoginError('');
     try {
-      const signedInUser = await loginWithEmail(data.email, data.password, data.rememberMe);
+      const signedInUser = await loginWithEmail(
+        data.email,
+        data.password,
+        data.rememberMe,
+        locationChoices ? selectedOutletId || locationChoices[0]?.id : undefined
+      );
+      setLocationChoices(null);
       toast.success(`Welcome back, ${signedInUser.name}! Signed in as ${signedInUser.role}`);
       router.replace('/');
     } catch (err) {
-      setLoginError(getAuthErrorMessage(err));
+      if (err instanceof LocationSelectionRequiredError) {
+        setLocationChoices(err.choices);
+        setSelectedOutletId(err.choices[0]?.id ?? '');
+      } else {
+        setLoginError(getAuthErrorMessage(err));
+      }
     } finally {
       setIsLoading(false);
     }
@@ -199,6 +212,28 @@ export default function LoginForm() {
               Keep me signed in on this device
             </label>
           </div>
+
+          {locationChoices && locationChoices.length > 0 && (
+            <div className="rounded-lg p-3.5" style={{ background: '#F9FAFB', border: '1px solid var(--border)' }}>
+              <label
+                htmlFor="login-outlet"
+                className="label-text flex items-center gap-1.5 mb-2"
+                style={{ fontSize: 12.5, fontWeight: 600 }}
+              >
+                <MapPin size={14} style={{ color: 'var(--primary)' }} /> Select Restaurant Outlet to Sign In
+              </label>
+              <select
+                id="login-outlet"
+                className="input-field"
+                value={selectedOutletId}
+                onChange={(e) => setSelectedOutletId(e.target.value)}
+              >
+                {locationChoices.map((c) => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {loginError && (
             <div

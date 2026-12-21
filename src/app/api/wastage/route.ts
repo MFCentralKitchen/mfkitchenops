@@ -6,6 +6,7 @@ import {
   invalidateTrackingCache,
 } from '@/lib/tracking/centralKitchenClient';
 import { recordAuditLog } from '@/lib/tracking/auditLogger';
+import { adjustInventoryStock } from '@/lib/tracking/stockSync';
 import { SESSION_COOKIE_NAME, verifySessionToken } from '@/lib/auth/sessionCookie';
 
 export async function POST(request: NextRequest) {
@@ -63,6 +64,14 @@ export async function POST(request: NextRequest) {
     if (!res.ok) {
       const errText = await res.text();
       return NextResponse.json({ error: `Failed to record wastage: ${errText}` }, { status: res.status });
+    }
+
+    if (payload.sourceItemId && payload.wastedQuantity > 0) {
+      await adjustInventoryStock({
+        ckItemId: payload.sourceItemId,
+        deltaDisplayQty: -payload.wastedQuantity,
+        unit: payload.unit,
+      });
     }
 
     invalidateTrackingCache();

@@ -23,6 +23,7 @@ import StatusBadge from '@/components/ui/StatusBadge';
 import { useAuth } from '@/contexts/AuthContext';
 import { useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
 import { HounslowOrder, HounslowOrderLine } from '@/lib/tracking/types';
+import { calculateUnitPricing, inferPackMultiplierBase } from '@/lib/units/unitConversion';
 
 function mapStatusVariant(status: string): 'completed' | 'processing' | 'pending' | 'delivered' | 'cancelled' {
   const s = status.toLowerCase();
@@ -716,8 +717,18 @@ export default function InvoicesPage() {
                             style={{ width: 105, padding: '6px 8px', fontSize: 12.5 }}
                             value={UNIT_CHOICES.includes(line.units) ? line.units : 'Other'}
                             onChange={(e) => {
+                              const nextUnit = e.target.value;
+                              const mult = inferPackMultiplierBase(line.title, line.units, 'kg');
+                              const pricing = calculateUnitPricing({
+                                primaryPrice: Number(line.price) || 0,
+                                primaryUnit: line.units || 'kg',
+                                selectedQty: 1,
+                                selectedUnit: nextUnit,
+                                packMultiplierBase: mult,
+                                baseUnitType: nextUnit.toLowerCase() === 'l' || nextUnit.toLowerCase() === 'ml' ? 'l' : 'kg',
+                              });
                               const next = [...editItems];
-                              next[idx] = { ...line, units: e.target.value };
+                              next[idx] = { ...line, units: nextUnit, price: Number(pricing.unitPriceInSelected.toFixed(4)) };
                               setEditItems(next);
                             }}
                           >
