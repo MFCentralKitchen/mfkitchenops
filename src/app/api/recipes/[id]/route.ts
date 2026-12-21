@@ -51,13 +51,34 @@ export async function PATCH(
     const opsCheck = await fetch(`${CK_FIRESTORE_BASE}/ops_recipes/${encodeURIComponent(id)}`, {
       cache: 'no-store',
     });
-    const targetCollection = opsCheck.ok ? 'ops_recipes' : 'ck_recipes';
-    const url = `${CK_FIRESTORE_BASE}/${targetCollection}/${encodeURIComponent(id)}?${maskParams.join('&')}`;
-    const res = await fetch(url, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fields }),
-    });
+    const ckCheck = !opsCheck.ok
+      ? await fetch(`${CK_FIRESTORE_BASE}/ck_recipes/${encodeURIComponent(id)}`, { cache: 'no-store' })
+      : null;
+
+    let res: Response;
+    if (!opsCheck.ok && ckCheck && !ckCheck.ok) {
+      // Auto-create an ops_recipes entry when editing an inventory-mirrored row for the first time
+      const createFields: Record<string, FirestoreValue> = {
+        ...fields,
+        id: encodeFirestoreValue(id),
+        opsOnly: encodeFirestoreValue(true),
+        isCustom: encodeFirestoreValue(true),
+        createdAt: encodeFirestoreValue(new Date().toISOString()),
+      };
+      res = await fetch(`${CK_FIRESTORE_BASE}/ops_recipes?documentId=${encodeURIComponent(id)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fields: createFields }),
+      });
+    } else {
+      const targetCollection = opsCheck.ok ? 'ops_recipes' : 'ck_recipes';
+      const url = `${CK_FIRESTORE_BASE}/${targetCollection}/${encodeURIComponent(id)}?${maskParams.join('&')}`;
+      res = await fetch(url, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fields }),
+      });
+    }
 
     if (!res.ok) {
       const errText = await res.text();
