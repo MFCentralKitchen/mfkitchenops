@@ -6,6 +6,7 @@ import {
   HounslowBatchAllocation,
   HounslowDispatchRow,
   HounslowInventoryRow,
+  InventoryBatchLot,
   HounslowOrder,
   HounslowOrderLine,
   HounslowOrderTrendPoint,
@@ -679,6 +680,7 @@ export async function getTrackingSnapshot(
     );
   };
 
+  const poLotsByKey = new Map<string, InventoryBatchLot[]>();
   for (const po of poDocs) {
     if (str(po.status).toLowerCase() !== 'received') continue;
     const day = (str(po.receivedAt) || str(po.createdAt)).slice(0, 10);
@@ -699,7 +701,25 @@ export async function getTrackingSnapshot(
       const k = str(l.itemId) || name.toLowerCase();
       const unitCost = num(l.unitCost);
       const keysToCredit = Array.from(new Set([k, name.toLowerCase()]));
+      const poLot: InventoryBatchLot = {
+        lotId: `PO-${str(po.id)}-${grnCode}-${name.toLowerCase()}`,
+        batchCode: grnCode,
+        initialQty: Number(qty.toFixed(2)),
+        usedQty: 0,
+        remainingQty: Number(qty.toFixed(2)),
+        unit: str(l.unit, 'kg'),
+        receivedAt: str(po.receivedAt || po.createdAt),
+        sourceType: 'purchase_order',
+        sourceRef: str(po.poNumber || po.id),
+        expiryDate: str(l.expiryDate) || undefined,
+      };
       for (const kk of keysToCredit) {
+        const nk = kk.trim().toLowerCase();
+        if (nk) {
+          const arr = poLotsByKey.get(nk) ?? [];
+          arr.push(poLot);
+          poLotsByKey.set(nk, arr);
+        }
         const entry = scopedItemStats.get(kk) ?? {
           qty: 0,
           acceptedQty: 0,
@@ -746,7 +766,25 @@ export async function getTrackingSnapshot(
       const k = str(l.itemId) || name.toLowerCase();
       const unitCost = num(l.unitCost);
       const keysToCredit = Array.from(new Set([k, name.toLowerCase()]));
+      const qpLot: InventoryBatchLot = {
+        lotId: `QP-${str(qp.id)}-${invCode}-${name.toLowerCase()}`,
+        batchCode: invCode,
+        initialQty: Number(qty.toFixed(2)),
+        usedQty: 0,
+        remainingQty: Number(qty.toFixed(2)),
+        unit: str(l.unit, 'kg'),
+        receivedAt: str(qp.createdAt),
+        sourceType: 'quick_purchase',
+        sourceRef: invCode,
+        expiryDate: str(l.expiryDate) || undefined,
+      };
       for (const kk of keysToCredit) {
+        const nk = kk.trim().toLowerCase();
+        if (nk) {
+          const arr = poLotsByKey.get(nk) ?? [];
+          arr.push(qpLot);
+          poLotsByKey.set(nk, arr);
+        }
         const entry = scopedItemStats.get(kk) ?? {
           qty: 0,
           acceptedQty: 0,
@@ -777,6 +815,83 @@ export async function getTrackingSnapshot(
       purchaseMetaByKey.set(k, qpMeta);
       purchaseMetaByKey.set(name.toLowerCase(), qpMeta);
     }
+  }
+
+  // Fetch MadrasOps-isolated stock usage logs & fold all accepted App Orders into FIFO lot pools
+  const rawOpsUsageDocs = await fetchCollection('ops_stock_usage', 400).catch(
+    () => [] as Record<string, unknown>[]
+  );
+  const scopedOpsUsage = rawOpsUsageDocs.filter((u) => {
+    const day = (str(u.date) || str(u.createdAt)).slice(0, 10);
+    if (day < cutoffDate) return false;
+    return isAll || str(u.userId) === scopeKey;
+  });
+
+  const lotsByKey = new Map<string, InventoryBatchLot[]>(poLotsByKey);
+  const pushLot = (rawKeys: Array<string | undefined>, lot: InventoryBatchLot) => {
+    for (const rk of rawKeys) {
+      const nk = rk?.trim().toLowerCase();
+      if (!nk) continue;
+      const arr = lotsByKey.get(nk) ?? [];
+      arr.push(lot);
+      lotsByKey.set(nk, arr);
+    }
+  };
+
+  for (const ord of orders) {
+    if (!ACCEPTED_STATUSES.has(ord.orderStatus.toLowerCase())) continue;
+    ord.items.forEach((line, lIdx) => {
+      if (line.quantity <= 0) return;
+      const allocs = line.batchAllocations.filter((a) => num(a.quantity) > 0);
+      if (allocs.length > 0) {
+        let allocSum = 0;
+        allocs.forEach((a, aIdx) => {
+          const aq = Number(num(a.quantity).toFixed(2));
+          allocSum += aq;
+          const code = a.batchCode || line.batchCodes[aIdx] || line.batchCodes[0] || ord.id;
+          pushLot([line.ckMappedItemId, line.title], {
+            lotId: `ORD-${ord.id}-${lIdx}-${aIdx}-${code}`,
+            batchCode: code,
+            initialQty: aq,
+            usedQty: 0,
+            remainingQty: aq,
+            unit: line.units,
+            receivedAt: ord.createdAt,
+            sourceType: 'app_order',
+            sourceRef: ord.id,
+          });
+        });
+        const rem = Number((line.quantity - allocSum).toFixed(2));
+        if (rem > 0.01) {
+          const fallbackCode = line.batchCodes[0] || ord.id;
+          pushLot([line.ckMappedItemId, line.title], {
+            lotId: `ORD-${ord.id}-${lIdx}-REM-${fallbackCode}`,
+            batchCode: fallbackCode,
+            initialQty: rem,
+            usedQty: 0,
+            remainingQty: rem,
+            unit: line.units,
+            receivedAt: ord.createdAt,
+            sourceType: 'app_order',
+            sourceRef: ord.id,
+          });
+        }
+      } else {
+        const code = line.batchCodes[0] || ord.id;
+        const q = Number(line.quantity.toFixed(2));
+        pushLot([line.ckMappedItemId, line.title], {
+          lotId: `ORD-${ord.id}-${lIdx}-${code}`,
+          batchCode: code,
+          initialQty: q,
+          usedQty: 0,
+          remainingQty: q,
+          unit: line.units,
+          receivedAt: ord.createdAt,
+          sourceType: 'app_order',
+          sourceRef: ord.id,
+        });
+      }
+    });
   }
 
   // 3. Parse Wastage & link to batch codes (last 2 days only in MadrasOps)
@@ -1156,14 +1271,65 @@ export async function getTrackingSnapshot(
       activeRawBatches.slice(0, 2).forEach((b) => batchCodeSet.add(b.batchCode));
     }
 
+    const itemLookupKeys = new Set(
+      [str(s.id), ckId, title.trim()].map((v) => (v ?? '').trim().toLowerCase()).filter(Boolean)
+    );
+    const seenLotIds = new Set<string>();
+    const fifoLots: InventoryBatchLot[] = [];
+    for (const nk of itemLookupKeys) {
+      for (const lot of lotsByKey.get(nk) ?? []) {
+        if (seenLotIds.has(lot.lotId)) continue;
+        seenLotIds.add(lot.lotId);
+        fifoLots.push({ ...lot });
+        if (lot.batchCode) batchCodeSet.add(lot.batchCode);
+      }
+    }
+    const manualQty = hasManualPositiveStock ? Number(num(s.availableQuantity).toFixed(2)) : 0;
+    if (manualQty > 0) {
+      const mCode = activeProdBatches[0]?.batchCode ?? activeRawBatches[0]?.batchCode ?? 'OPENING-STOCK';
+      fifoLots.push({
+        lotId: `MANUAL-${str(s.id)}`,
+        batchCode: mCode,
+        initialQty: manualQty,
+        usedQty: 0,
+        remainingQty: manualQty,
+        unit: unitLabel,
+        receivedAt: str(s.createdAt) || cutoffDate,
+        sourceType: 'manual',
+        sourceRef: 'Manual Stock',
+      });
+    }
+    fifoLots.sort((a, b) => a.receivedAt.localeCompare(b.receivedAt));
+    let itemConsumed = 0;
+    for (const w of wastage) {
+      const wKeys = [w.sourceItemId, w.itemName].map((v) => (v ?? '').trim().toLowerCase()).filter(Boolean);
+      if (wKeys.some((wk) => itemLookupKeys.has(wk))) itemConsumed += w.quantity;
+    }
+    for (const u of scopedOpsUsage) {
+      const uKeys = [str(u.itemId), str(u.itemName)].map((v) => v.trim().toLowerCase()).filter(Boolean);
+      if (uKeys.some((uk) => itemLookupKeys.has(uk))) itemConsumed += num(u.quantity);
+    }
+    let drainRem = itemConsumed;
+    for (const lot of fifoLots) {
+      if (drainRem <= 0) break;
+      const take = Math.min(lot.initialQty, drainRem);
+      lot.usedQty = Number(take.toFixed(2));
+      lot.remainingQty = Number(Math.max(0, lot.initialQty - take).toFixed(2));
+      drainRem = Number(Math.max(0, drainRem - take).toFixed(4));
+    }
+    const fifoAvailableQty =
+      fifoLots.length > 0
+        ? Number(fifoLots.reduce((sum, lot) => sum + lot.remainingQty, 0).toFixed(2))
+        : availableQuantity;
+
     const latestExpiry =
       activeProdBatches.find((b) => b.expiryDate)?.expiryDate ??
       activeRawBatches.find((b) => b.expiryDate)?.expiryDate ??
       '—';
 
     let status: HounslowInventoryRow['status'] = 'healthy';
-    if (Array.from(batchCodeSet).some((c) => c.startsWith('DEFICIT-')) || availableQuantity < 0) status = 'deficit';
-    else if (availableQuantity <= 5) status = 'low';
+    if (Array.from(batchCodeSet).some((c) => c.startsWith('DEFICIT-')) || fifoAvailableQty < 0) status = 'deficit';
+    else if (fifoAvailableQty <= 5) status = 'low';
 
     const rowKey = str(s.id);
     seenInvKeys.add(title.toLowerCase());
@@ -1180,7 +1346,7 @@ export async function getTrackingSnapshot(
       ckItemId: ckId,
       ckMappedPackingTypeId: str(s.ckMappedPackingTypeId) || undefined,
       storefrontItemId: rowKey,
-      availableQuantity,
+      availableQuantity: fifoAvailableQty,
       soldQuantity,
       acceptedOrderQty: stat?.acceptedQty ?? 0,
       pendingOrderQty: stat?.pendingQty ?? 0,
@@ -1191,12 +1357,13 @@ export async function getTrackingSnapshot(
       hierarchy,
       costPerUnit,
       sellingPrice,
-      totalValue: Number((Math.max(availableQuantity, 0) * costPerUnit).toFixed(2)),
+      totalValue: Number((Math.max(fifoAvailableQty, 0) * costPerUnit).toFixed(2)),
       orderedByHounslowQty: stat?.qty ?? 0,
       orderedByHounslowValue: Number((stat?.value ?? 0).toFixed(2)),
       expiryDate: latestExpiry,
       batchCodes: Array.from(batchCodeSet),
       acceptedBatchCodes: stat ? Array.from(stat.acceptedBatchCodes) : [],
+      batchLots: fifoLots,
       productionBatchCount: activeProdBatches.length,
       rawBatchCount: activeRawBatches.length,
       status,
@@ -1220,8 +1387,42 @@ export async function getTrackingSnapshot(
     if (seenInvKeys.has(resolvedName.toLowerCase())) continue;
     seenInvKeys.add(resolvedName.toLowerCase());
 
-    const wasted = wastageQtyByKey.get(k) ?? wastageQtyByKey.get(resolvedName.toLowerCase()) ?? 0;
-    const avail = Number(Math.max(0, stat.acceptedQty - wasted).toFixed(2));
+    const fbLookupKeys = new Set(
+      [k, stat.ckItemId, resolvedName.trim()].map((v) => (v ?? '').trim().toLowerCase()).filter(Boolean)
+    );
+    const fbSeenLotIds = new Set<string>();
+    const fbLots: InventoryBatchLot[] = [];
+    for (const nk of fbLookupKeys) {
+      for (const lot of lotsByKey.get(nk) ?? []) {
+        if (fbSeenLotIds.has(lot.lotId)) continue;
+        fbSeenLotIds.add(lot.lotId);
+        fbLots.push({ ...lot });
+      }
+    }
+    fbLots.sort((a, b) => a.receivedAt.localeCompare(b.receivedAt));
+    let fbConsumed = 0;
+    for (const w of wastage) {
+      const wKeys = [w.sourceItemId, w.itemName].map((v) => (v ?? '').trim().toLowerCase()).filter(Boolean);
+      if (wKeys.some((wk) => fbLookupKeys.has(wk))) fbConsumed += w.quantity;
+    }
+    for (const u of scopedOpsUsage) {
+      const uKeys = [str(u.itemId), str(u.itemName)].map((v) => v.trim().toLowerCase()).filter(Boolean);
+      if (uKeys.some((uk) => fbLookupKeys.has(uk))) fbConsumed += num(u.quantity);
+    }
+    let fbDrain = fbConsumed;
+    for (const lot of fbLots) {
+      if (fbDrain <= 0) break;
+      const take = Math.min(lot.initialQty, fbDrain);
+      lot.usedQty = Number(take.toFixed(2));
+      lot.remainingQty = Number(Math.max(0, lot.initialQty - take).toFixed(2));
+      fbDrain = Number(Math.max(0, fbDrain - take).toFixed(4));
+    }
+    const avail =
+      fbLots.length > 0
+        ? Number(fbLots.reduce((sum, lot) => sum + lot.remainingQty, 0).toFixed(2))
+        : Number(Math.max(0, stat.acceptedQty - fbConsumed).toFixed(2));
+    const fbBatchSet = new Set<string>(stat.acceptedBatchCodes);
+    fbLots.forEach((l) => { if (l.batchCode) fbBatchSet.add(l.batchCode); });
     const unitLabel = pMeta?.unit ?? matchingLine?.units ?? 'kg';
     const sellingPrice = pMeta?.unitCost ?? matchingLine?.price ?? 0;
     const costPerUnit = pMeta?.unitCost ?? (num(ckItem?.topLevelCostPrice) || sellingPrice);
@@ -1251,11 +1452,12 @@ export async function getTrackingSnapshot(
       orderedByHounslowQty: stat.qty,
       orderedByHounslowValue: Number(stat.value.toFixed(2)),
       expiryDate: pMeta?.expiryDate ?? '—',
-      batchCodes: Array.from(stat.acceptedBatchCodes),
+      batchCodes: Array.from(fbBatchSet),
       acceptedBatchCodes: Array.from(stat.acceptedBatchCodes),
+      batchLots: fbLots,
       productionBatchCount: 0,
       rawBatchCount: 0,
-      status: Array.from(stat.acceptedBatchCodes).some((c) => c.startsWith('DEFICIT-')) ? 'deficit' : 'healthy',
+      status: Array.from(fbBatchSet).some((c) => c.startsWith('DEFICIT-')) ? 'deficit' : 'healthy',
     });
   }
 

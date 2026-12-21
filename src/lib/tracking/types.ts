@@ -179,6 +179,19 @@ export interface UnifiedBatchRecord {
   nodes: TraceNode[];
 }
 
+export interface InventoryBatchLot {
+  lotId: string;
+  batchCode: string;
+  initialQty: number;
+  usedQty: number;
+  remainingQty: number;
+  unit: string;
+  receivedAt: string;
+  sourceType: 'app_order' | 'purchase_order' | 'quick_purchase' | 'manual';
+  sourceRef: string;
+  expiryDate?: string;
+}
+
 export interface HounslowInventoryRow {
   id: string;
   sku: string;
@@ -209,6 +222,7 @@ export interface HounslowInventoryRow {
   expiryDate: string;
   batchCodes: string[];
   acceptedBatchCodes: string[];
+  batchLots?: InventoryBatchLot[];
   productionBatchCount: number;
   rawBatchCount: number;
   status: 'healthy' | 'low' | 'deficit' | 'expiring';

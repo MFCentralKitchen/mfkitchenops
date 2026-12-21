@@ -16,9 +16,10 @@ import {
   CheckCircle,
   Save,
   Tags,
+  MinusCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
+import { useHounslowTracking, clearTrackingClientCache } from '@/lib/tracking/useHounslowTracking';
 import { HounslowInventoryRow } from '@/lib/tracking/types';
 import {
   calculateUnitPricing,
@@ -51,6 +52,99 @@ export default function InventoryPage() {
 
   // Edit Item Modal (MF-kitchen-web parity)
   const [editItem, setEditItem] = useState<HounslowInventoryRow | null>(null);
+  const [useStockItem, setUseStockItem] = useState<HounslowInventoryRow | null>(null);
+  const [useStockQty, setUseStockQty] = useState('0.5');
+  const [useStockReason, setUseStockReason] = useState('Kitchen Prep');
+  const [useStockNotes, setUseStockNotes] = useState('');
+  const [savingUseStock, setSavingUseStock] = useState(false);
+
+  const openUseStockModal = (item: HounslowInventoryRow) => {
+    setUseStockItem(item);
+    const defaultQty = item.availableQuantity > 0 && item.availableQuantity < 1 ? String(item.availableQuantity) : '0.5';
+    setUseStockQty(defaultQty);
+    setUseStockReason('Kitchen Prep');
+    setUseStockNotes('');
+  };
+
+  const fifoUsePreview = useMemo(() => {
+    if (!useStockItem) return [];
+    let rem = Math.max(0, Number(useStockQty) || 0);
+    const lots = (useStockItem.batchLots && useStockItem.batchLots.length > 0
+      ? useStockItem.batchLots
+      : useStockItem.batchCodes.map((c, idx) => ({
+          lotId: `${useStockItem.id}-${c}-${idx}`,
+          batchCode: c,
+          initialQty: idx === 0 ? useStockItem.availableQuantity : 0,
+          usedQty: 0,
+          remainingQty: idx === 0 ? useStockItem.availableQuantity : 0,
+          unit: useStockItem.unit,
+          receivedAt: '',
+          sourceType: 'app_order' as const,
+          sourceRef: c,
+        }))
+    ).filter((l) => l.remainingQty > 0);
+    return lots.map((l) => {
+      const deductedQty = Number(Math.min(l.remainingQty, rem).toFixed(2));
+      rem = Number(Math.max(0, rem - deductedQty).toFixed(4));
+      return {
+        lotId: l.lotId,
+        batchCode: l.batchCode,
+        initialQty: l.initialQty,
+        beforeQty: l.remainingQty,
+        deductedQty,
+        afterQty: Number(Math.max(0, l.remainingQty - deductedQty).toFixed(2)),
+        unit: l.unit || useStockItem.unit,
+      };
+    });
+  }, [useStockItem, useStockQty]);
+
+  const handleConfirmUseStock = async () => {
+    if (!useStockItem) return;
+    const qty = Number(useStockQty);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      toast.error('Enter a positive quantity to use');
+      return;
+    }
+    if (qty > useStockItem.availableQuantity + 0.001) {
+      toast.error(`Cannot use more than available stock (${useStockItem.availableQuantity} ${useStockItem.unit})`);
+      return;
+    }
+    setSavingUseStock(true);
+    try {
+      const fifoBreakdown = fifoUsePreview
+        .filter((p) => p.deductedQty > 0)
+        .map((p) => ({ batchCode: p.batchCode, deductedQty: p.deductedQty }));
+      const res = await fetch('/api/inventory/consume', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          itemName: useStockItem.name,
+          itemId: useStockItem.ckItemId || useStockItem.storefrontItemId || useStockItem.id,
+          restaurantId: data?.restaurant?.id,
+          restaurantName: data?.restaurant?.name,
+          quantity: qty,
+          unit: useStockItem.unit,
+          reason: useStockReason,
+          notes: useStockNotes.trim(),
+          fifoBreakdown,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || 'Failed to record stock usage');
+      toast.success(
+        fifoBreakdown.length > 0
+          ? `FIFO deducted ${qty} ${useStockItem.unit} (${fifoBreakdown.map((b) => `${b.batchCode}: -${b.deductedQty}`).join(', ')})`
+          : `Deducted ${qty} ${useStockItem.unit}`
+      );
+      clearTrackingClientCache();
+      await refresh();
+      setUseStockItem(null);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Failed to deduct FIFO stock');
+    } finally {
+      setSavingUseStock(false);
+    }
+  };
   const [editForm, setEditForm] = useState({
     title: '',
     brand: '',
@@ -506,29 +600,82 @@ export default function InventoryPage() {
                         </div>
                       </td>
                       <td>
-                        <div className="flex flex-wrap gap-1 max-w-[210px]">
-                          {item.batchCodes.length === 0 ? (
+                        <div className="flex flex-col gap-1 max-w-[250px]">
+                          {item.batchLots && item.batchLots.length > 0 ? (
+                            (() => {
+                              const firstActiveIdx = item.batchLots.findIndex((l) => l.remainingQty > 0);
+                              return (
+                                <>
+                                  {item.batchLots.slice(0, 4).map((lot, idx) => {
+                                    const isDeficit = lot.batchCode.startsWith('DEFICIT-');
+                                    const isDepleted = lot.remainingQty <= 0;
+                                    const isFifoNext = idx === firstActiveIdx && !isDepleted;
+                                    const bg = isDeficit
+                                      ? '#FEE2E2'
+                                      : isDepleted
+                                        ? '#F3F4F6'
+                                        : isFifoNext
+                                          ? '#DCFCE7'
+                                          : '#DBEAFE';
+                                    const color = isDeficit
+                                      ? '#991B1B'
+                                      : isDepleted
+                                        ? '#6B7280'
+                                        : isFifoNext
+                                          ? '#166534'
+                                          : '#1E40AF';
+                                    return (
+                                      <Link
+                                        key={lot.lotId}
+                                        href={`/batch-genealogy?batch=${encodeURIComponent(lot.batchCode)}`}
+                                        className="inline-flex items-center justify-between gap-1.5 rounded px-1.5 py-0.5 text-[11px] font-mono font-semibold"
+                                        style={{
+                                          background: bg,
+                                          color,
+                                          textDecoration: isDepleted ? 'line-through' : 'none',
+                                        }}
+                                        title={`Received ${lot.receivedAt.slice(0, 10)} · Used ${lot.usedQty} / ${lot.initialQty} ${lot.unit}`}
+                                      >
+                                        <span>{lot.batchCode}</span>
+                                        <span>
+                                          {lot.remainingQty}/{lot.initialQty} {lot.unit}
+                                          {isFifoNext ? ' · FIFO' : ''}
+                                        </span>
+                                      </Link>
+                                    );
+                                  })}
+                                  {item.batchLots.length > 4 && (
+                                    <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>
+                                      +{item.batchLots.length - 4} more batches
+                                    </span>
+                                  )}
+                                </>
+                              );
+                            })()
+                          ) : item.batchCodes.length === 0 ? (
                             <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Unmapped</span>
                           ) : (
-                            item.batchCodes.slice(0, 3).map((code) => (
-                              <Link
-                                key={code}
-                                href={`/batch-genealogy?batch=${encodeURIComponent(code)}`}
-                                className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-mono font-semibold"
-                                style={{
-                                  background: code.startsWith('DEFICIT-') ? '#FEE2E2' : '#DCFCE7',
-                                  color: code.startsWith('DEFICIT-') ? '#991B1B' : '#166534',
-                                  textDecoration: 'none',
-                                }}
-                              >
-                                {code}
-                              </Link>
-                            ))
-                          )}
-                          {item.batchCodes.length > 3 && (
-                            <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>
-                              +{item.batchCodes.length - 3}
-                            </span>
+                            <div className="flex flex-wrap gap-1">
+                              {item.batchCodes.slice(0, 3).map((code) => (
+                                <Link
+                                  key={code}
+                                  href={`/batch-genealogy?batch=${encodeURIComponent(code)}`}
+                                  className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-mono font-semibold"
+                                  style={{
+                                    background: code.startsWith('DEFICIT-') ? '#FEE2E2' : '#DCFCE7',
+                                    color: code.startsWith('DEFICIT-') ? '#991B1B' : '#166534',
+                                    textDecoration: 'none',
+                                  }}
+                                >
+                                  {code}
+                                </Link>
+                              ))}
+                              {item.batchCodes.length > 3 && (
+                                <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>
+                                  +{item.batchCodes.length - 3}
+                                </span>
+                              )}
+                            </div>
                           )}
                         </div>
                       </td>
@@ -552,6 +699,23 @@ export default function InventoryPage() {
                       </td>
                       <td>
                         <div className="flex items-center gap-1">
+                          {item.availableQuantity > 0 && (
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              style={{
+                                padding: '4px 8px',
+                                fontSize: 11.5,
+                                background: '#FEF2F2',
+                                borderColor: '#FECACA',
+                                color: '#991B1B',
+                              }}
+                              onClick={() => openUseStockModal(item)}
+                              title="Use Stock strictly in FIFO batch order"
+                            >
+                              <MinusCircle size={12} /> Use Stock
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="btn-secondary"
@@ -1093,6 +1257,151 @@ export default function InventoryPage() {
                   </div>
                 ))
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Use Stock (FIFO Batch Deduction) Modal */}
+      {useStockItem && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: 'rgba(15, 23, 42, 0.55)' }}
+          onClick={() => !savingUseStock && setUseStockItem(null)}
+        >
+          <div
+            className="section-card w-full max-w-lg p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 mb-4">
+              <div>
+                <h2 style={{ fontSize: 17, fontWeight: 700 }}>
+                  Use Stock (FIFO) · {useStockItem.name}
+                </h2>
+                <p style={{ fontSize: 12.5, color: 'var(--muted-foreground)', marginTop: 2 }}>
+                  Available across active batches: <strong>{useStockItem.availableQuantity} {useStockItem.unit}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn-ghost p-1.5"
+                onClick={() => !savingUseStock && setUseStockItem(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 mb-4">
+              <div>
+                <label className="label-text block mb-1">
+                  Quantity Used ({useStockItem.unit}) *
+                </label>
+                <input
+                  type="number"
+                  min={0.01}
+                  max={useStockItem.availableQuantity}
+                  step="any"
+                  className="input-field w-full"
+                  value={useStockQty}
+                  onChange={(e) => setUseStockQty(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="label-text block mb-1">Reason</label>
+                <select
+                  className="input-field w-full"
+                  value={useStockReason}
+                  onChange={(e) => setUseStockReason(e.target.value)}
+                >
+                  <option value="Kitchen Prep">Kitchen Prep</option>
+                  <option value="Batch Prep">Batch Prep</option>
+                  <option value="Sold / Customer Order">Sold / Customer Order</option>
+                  <option value="Staff Meal">Staff Meal</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="mb-4">
+              <label className="label-text block mb-1">Notes (optional)</label>
+              <input
+                type="text"
+                className="input-field w-full"
+                placeholder="e.g. Evening service batch prep"
+                value={useStockNotes}
+                onChange={(e) => setUseStockNotes(e.target.value)}
+              />
+            </div>
+
+            <div
+              className="rounded-lg p-3 mb-4"
+              style={{ border: '1px solid var(--border)', background: '#F9FAFB' }}
+            >
+              <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8 }}>
+                FIFO Drain Preview (Oldest Batch First)
+              </div>
+              {fifoUsePreview.length === 0 ? (
+                <p style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>
+                  No active positive batch lots found.
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {fifoUsePreview.map((lot, idx) => (
+                    <div
+                      key={lot.lotId}
+                      className="flex items-center justify-between text-xs px-2.5 py-1.5 rounded"
+                      style={{
+                        background: lot.deductedQty > 0 ? '#DCFCE7' : '#FFFFFF',
+                        border: '1px solid var(--border)',
+                      }}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-bold">{lot.batchCode}</span>
+                        {idx === 0 && (
+                          <span
+                            className="px-1.5 py-0.5 rounded text-[10px] font-bold"
+                            style={{ background: '#166534', color: '#FFFFFF' }}
+                          >
+                            FIFO #1
+                          </span>
+                        )}
+                        <span style={{ color: 'var(--muted-foreground)' }}>
+                          ({lot.beforeQty} {lot.unit} avail)
+                        </span>
+                      </div>
+                      <div className="font-semibold">
+                        {lot.deductedQty > 0 ? (
+                          <span style={{ color: '#991B1B' }}>
+                            -{lot.deductedQty} {lot.unit} &rarr;{' '}
+                            <span style={{ color: '#166534' }}>{lot.afterQty} {lot.unit} left</span>
+                          </span>
+                        ) : (
+                          <span style={{ color: 'var(--muted-foreground)' }}>Untouched ({lot.beforeQty} {lot.unit})</span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={savingUseStock}
+                onClick={() => setUseStockItem(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={savingUseStock}
+                onClick={() => void handleConfirmUseStock()}
+              >
+                {savingUseStock ? 'Deducting...' : 'Confirm FIFO Deduction'}
+              </button>
             </div>
           </div>
         </div>
