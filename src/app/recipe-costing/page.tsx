@@ -152,11 +152,11 @@ export default function RecipeCostingPage() {
       menuItem: '',
       recipeCode: 'MF-NEW',
       category: 'Central Kitchen',
-      yieldQty: 10,
+      yieldQty: 1,
       yieldUnit: 'kg',
       sellingPrice: 8.5,
       isActive: true,
-      selectedQty: 10,
+      selectedQty: 1,
       components: [],
     });
   };
@@ -288,32 +288,29 @@ export default function RecipeCostingPage() {
     }
   };
 
-  // Live quantity-based pricing calculation inside the modal
+  // Direct recipe costing calculation (Selling Price vs Actual Price & Profit Margin)
   const draftMetrics = useMemo(() => {
     if (!editorDraft) return null;
     const baseYield = editorDraft.yieldQty > 0 ? editorDraft.yieldQty : 1;
-    const selectedQty = editorDraft.selectedQty > 0 ? editorDraft.selectedQty : baseYield;
-    const scale = selectedQty / baseYield;
-
     const baseCost = editorDraft.components.reduce(
       (s, c) => s + c.qtyDisplay * c.costPerDisplayUnit,
       0
     );
-    const scaledCost = baseCost * scale;
-    const costPerUnit = baseCost / baseYield;
-    const revenueAtSelected = selectedQty * editorDraft.sellingPrice;
-    const grossProfitAtSelected = revenueAtSelected - scaledCost;
+    const actualPricePerUnit = baseCost / baseYield;
+    const profitPerUnit = editorDraft.sellingPrice - actualPricePerUnit;
+    const totalRevenue = baseYield * editorDraft.sellingPrice;
+    const totalProfit = totalRevenue - baseCost;
     const foodCostPct =
-      revenueAtSelected > 0 ? (scaledCost / revenueAtSelected) * 100 : 0;
-    const marginPct = 100 - foodCostPct;
+      editorDraft.sellingPrice > 0 ? (actualPricePerUnit / editorDraft.sellingPrice) * 100 : 0;
+    const marginPct = editorDraft.sellingPrice > 0 ? 100 - foodCostPct : 0;
 
     return {
-      scale,
+      baseYield,
       baseCost,
-      scaledCost,
-      costPerUnit,
-      revenueAtSelected,
-      grossProfitAtSelected,
+      actualPricePerUnit,
+      profitPerUnit,
+      totalRevenue,
+      totalProfit,
       foodCostPct,
       marginPct,
     };
@@ -598,10 +595,10 @@ export default function RecipeCostingPage() {
               <div>
                 <h2 style={{ fontSize: 17, fontWeight: 700 }} className="flex items-center gap-2">
                   <Calculator size={18} style={{ color: 'var(--primary)' }} />
-                  {editorDraft.isNew ? 'Add New Recipe & Costing' : `Edit Recipe & Quantity Pricing · ${editorDraft.menuItem}`}
+                  {editorDraft.isNew ? 'Add New Recipe & Costing' : `Edit Recipe & Costing · ${editorDraft.menuItem}`}
                 </h2>
                 <p style={{ fontSize: 12, color: 'var(--muted-foreground)', marginTop: 2 }}>
-                  Adjust yield quantity, ingredient costs, selling price, or simulate pricing for any target batch quantity
+                  Add ingredients from inventory to calculate actual price, selling price, and profit margin
                 </p>
               </div>
               <button type="button" className="btn-ghost p-1.5" onClick={() => setEditorDraft(null)}>
@@ -610,7 +607,7 @@ export default function RecipeCostingPage() {
             </div>
 
             {/* Recipe Details */}
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-5">
+            <div className="grid grid-cols-2 md:grid-cols-6 gap-3 mb-5">
               <div className="col-span-2">
                 <label className="label-text block mb-1">Recipe Name *</label>
                 <input
@@ -637,6 +634,20 @@ export default function RecipeCostingPage() {
                 />
               </div>
               <div>
+                <label className="label-text block mb-1">Yield Qty ({editorDraft.yieldUnit})</label>
+                <input
+                  type="number"
+                  min={0.1}
+                  step={0.5}
+                  className="input-field"
+                  value={editorDraft.yieldQty}
+                  onChange={(e) => {
+                    const y = Number(e.target.value) || 1;
+                    setEditorDraft({ ...editorDraft, yieldQty: y, selectedQty: y });
+                  }}
+                />
+              </div>
+              <div>
                 <label className="label-text block mb-1">Selling Price (£/{editorDraft.yieldUnit})</label>
                 <input
                   type="number"
@@ -649,85 +660,56 @@ export default function RecipeCostingPage() {
               </div>
             </div>
 
-            {/* Quantity-Based Pricing Simulator */}
-            <div
-              className="rounded-xl p-4 mb-5"
-              style={{ background: '#FFFBEB', border: '1px solid #FDE68A' }}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-                <div>
-                  <div style={{ fontSize: 13, fontWeight: 700, color: '#92400E' }}>
-                    Selected Quantity Pricing Calculator
-                  </div>
-                  <div style={{ fontSize: 11.5, color: '#78350F' }}>
-                    Base Yield: {editorDraft.yieldQty} {editorDraft.yieldUnit} · Scale Factor: {draftMetrics.scale.toFixed(2)}×
-                  </div>
+            {/* Direct Costing Summary: Selling Price, Actual Price, Net Profit, Profit Margin */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
+              <div className="p-3 rounded-xl bg-white border" style={{ borderColor: 'var(--border)' }}>
+                <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Selling Price</div>
+                <div style={{ fontSize: 17, fontWeight: 700, marginTop: 2 }}>
+                  £{editorDraft.sellingPrice.toFixed(2)} <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--muted-foreground)' }}>/ {editorDraft.yieldUnit}</span>
                 </div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  {[1, 2, 5, 10].map((mult) => {
-                    const target = Number((editorDraft.yieldQty * mult).toFixed(1));
-                    return (
-                      <button
-                        key={mult}
-                        type="button"
-                        className="rounded px-2.5 py-1 text-xs font-semibold"
-                        style={{
-                          background: editorDraft.selectedQty === target ? 'var(--primary)' : '#fff',
-                          color: editorDraft.selectedQty === target ? '#fff' : '#78350F',
-                          border: '1px solid #FCD34D',
-                          cursor: 'pointer',
-                        }}
-                        onClick={() => setEditorDraft({ ...editorDraft, selectedQty: target })}
-                      >
-                        {mult}× ({target} {editorDraft.yieldUnit})
-                      </button>
-                    );
-                  })}
+                <div style={{ fontSize: 11, color: 'var(--muted-foreground)', marginTop: 2 }}>
+                  Batch ({draftMetrics.baseYield} {editorDraft.yieldUnit}): £{draftMetrics.totalRevenue.toFixed(2)}
                 </div>
               </div>
-
-              <div className="grid grid-cols-2 md:grid-cols-6 gap-3 items-end">
-                <div>
-                  <label className="label-text block mb-1">Base Yield ({editorDraft.yieldUnit})</label>
-                  <input
-                    type="number"
-                    min={0.1}
-                    step={0.5}
-                    className="input-field"
-                    value={editorDraft.yieldQty}
-                    onChange={(e) => setEditorDraft({ ...editorDraft, yieldQty: Number(e.target.value) || 1 })}
-                  />
+              <div className="p-3 rounded-xl bg-white border" style={{ borderColor: 'var(--border)' }}>
+                <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Actual Price (Cost)</div>
+                <div style={{ fontSize: 17, fontWeight: 700, marginTop: 2 }}>
+                  £{draftMetrics.actualPricePerUnit.toFixed(2)} <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--muted-foreground)' }}>/ {editorDraft.yieldUnit}</span>
                 </div>
-                <div>
-                  <label className="label-text block mb-1">Selected Qty ({editorDraft.yieldUnit})</label>
-                  <input
-                    type="number"
-                    min={0.1}
-                    step={0.5}
-                    className="input-field"
-                    value={editorDraft.selectedQty}
-                    onChange={(e) => setEditorDraft({ ...editorDraft, selectedQty: Number(e.target.value) || 1 })}
-                  />
+                <div style={{ fontSize: 11, color: 'var(--muted-foreground)', marginTop: 2 }}>
+                  Ingredient Total: £{draftMetrics.baseCost.toFixed(2)}
                 </div>
-                <div className="p-2.5 rounded bg-white border" style={{ borderColor: '#FDE68A' }}>
-                  <div style={{ fontSize: 10.5, color: 'var(--muted-foreground)' }}>Cost at Selected Qty</div>
-                  <div style={{ fontSize: 15, fontWeight: 700 }}>£{draftMetrics.scaledCost.toFixed(2)}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-white border" style={{ borderColor: 'var(--border)' }}>
+                <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Profit</div>
+                <div
+                  style={{
+                    fontSize: 17,
+                    fontWeight: 700,
+                    marginTop: 2,
+                    color: draftMetrics.profitPerUnit >= 0 ? '#166534' : '#991B1B',
+                  }}
+                >
+                  £{draftMetrics.profitPerUnit.toFixed(2)} <span style={{ fontSize: 12, fontWeight: 500 }}>/ {editorDraft.yieldUnit}</span>
                 </div>
-                <div className="p-2.5 rounded bg-white border" style={{ borderColor: '#FDE68A' }}>
-                  <div style={{ fontSize: 10.5, color: 'var(--muted-foreground)' }}>Cost / {editorDraft.yieldUnit}</div>
-                  <div style={{ fontSize: 15, fontWeight: 700 }}>£{draftMetrics.costPerUnit.toFixed(2)}</div>
+                <div style={{ fontSize: 11, color: 'var(--muted-foreground)', marginTop: 2 }}>
+                  Batch Profit: £{draftMetrics.totalProfit.toFixed(2)}
                 </div>
-                <div className="p-2.5 rounded bg-white border" style={{ borderColor: '#FDE68A' }}>
-                  <div style={{ fontSize: 10.5, color: 'var(--muted-foreground)' }}>Revenue / Profit</div>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: '#166534' }}>
-                    £{draftMetrics.revenueAtSelected.toFixed(2)} / £{draftMetrics.grossProfitAtSelected.toFixed(2)}
-                  </div>
+              </div>
+              <div className="p-3 rounded-xl bg-white border" style={{ borderColor: 'var(--border)' }}>
+                <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Profit Margin</div>
+                <div
+                  style={{
+                    fontSize: 17,
+                    fontWeight: 700,
+                    marginTop: 2,
+                    color: draftMetrics.marginPct >= 30 ? '#166534' : draftMetrics.marginPct > 0 ? '#92400E' : '#991B1B',
+                  }}
+                >
+                  {draftMetrics.marginPct.toFixed(1)}%
                 </div>
-                <div className="p-2.5 rounded bg-white border" style={{ borderColor: '#FDE68A' }}>
-                  <div style={{ fontSize: 10.5, color: 'var(--muted-foreground)' }}>Food Cost % / Margin</div>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: draftMetrics.foodCostPct > 70 ? '#991B1B' : '#166534' }}>
-                    {draftMetrics.foodCostPct.toFixed(1)}% / {draftMetrics.marginPct.toFixed(1)}%
-                  </div>
+                <div style={{ fontSize: 11, color: 'var(--muted-foreground)', marginTop: 2 }}>
+                  Food Cost: {draftMetrics.foodCostPct.toFixed(1)}%
                 </div>
               </div>
             </div>
@@ -760,24 +742,22 @@ export default function RecipeCostingPage() {
                 <thead>
                   <tr>
                     <th>Ingredient</th>
-                    <th>Base Qty</th>
-                    <th>Scaled Qty ({draftMetrics.scale.toFixed(2)}×)</th>
-                    <th>Unit Cost (£)</th>
-                    <th>Scaled Cost</th>
+                    <th>Quantity</th>
+                    <th>Unit Price (£)</th>
+                    <th>Actual Cost (£)</th>
                     <th></th>
                   </tr>
                 </thead>
                 <tbody>
                   {editorDraft.components.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="text-center py-6" style={{ color: 'var(--muted-foreground)' }}>
+                      <td colSpan={5} className="text-center py-6" style={{ color: 'var(--muted-foreground)' }}>
                         Select an ingredient above and click &ldquo;Add Ingredient&rdquo;.
                       </td>
                     </tr>
                   ) : (
                     editorDraft.components.map((c, idx) => {
-                      const scaledQty = c.qtyDisplay * draftMetrics.scale;
-                      const scaledLineCost = scaledQty * c.costPerDisplayUnit;
+                      const lineCost = c.qtyDisplay * c.costPerDisplayUnit;
                       return (
                         <tr key={`${c.itemId}-${idx}`}>
                           <td>
@@ -810,9 +790,6 @@ export default function RecipeCostingPage() {
                               <span style={{ fontSize: 11.5, color: 'var(--muted-foreground)' }}>{c.unit}</span>
                             </div>
                           </td>
-                          <td style={{ fontSize: 12.5, fontWeight: 600, color: '#1E40AF' }}>
-                            {scaledQty.toFixed(2)} {c.unit}
-                          </td>
                           <td>
                             <input
                               type="number"
@@ -828,7 +805,7 @@ export default function RecipeCostingPage() {
                               }}
                             />
                           </td>
-                          <td style={{ fontSize: 12.5, fontWeight: 700 }}>£{scaledLineCost.toFixed(2)}</td>
+                          <td style={{ fontSize: 12.5, fontWeight: 700 }}>£{lineCost.toFixed(2)}</td>
                           <td>
                             <button
                               type="button"
