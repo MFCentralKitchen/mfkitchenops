@@ -374,7 +374,7 @@ export default function RecipeCostingPage() {
         <div>
           <h1 className="page-title">Recipe Costing · {data?.restaurant.name ?? 'All Restaurants'}</h1>
           <p style={{ fontSize: 13.5, color: 'var(--muted-foreground)', marginTop: 4 }}>
-            Live Central Kitchen recipe costing, ingredient batch links, custom recipe builder &amp; quantity-based pricing calculator
+            Added recipes built from Current Inventory ingredients with unit costing, batch links, and profit margin
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -449,8 +449,8 @@ export default function RecipeCostingPage() {
                 <th>Recipe / Code</th>
                 <th>Category</th>
                 <th>Yield</th>
-                <th>Selling</th>
-                <th>CK Cost / Unit</th>
+                <th>Selling Price</th>
+                <th>Actual Cost / Unit</th>
                 <th>Margin %</th>
                 <th>Ordered Qty</th>
                 <th>Batch Codes</th>
@@ -467,7 +467,9 @@ export default function RecipeCostingPage() {
               ) : filtered.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
-                    No recipes matched your filters.
+                    {recipeData.length === 0
+                      ? 'No recipes added yet. Click "+ Add Recipe" to create a recipe using Current Inventory items.'
+                      : 'No recipes matched your filters.'}
                   </td>
                 </tr>
               ) : (

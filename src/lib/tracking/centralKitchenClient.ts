@@ -1495,27 +1495,12 @@ export async function getTrackingSnapshot(
 
   inventory.sort((a, b) => b.orderedByHounslowValue - a.orderedByHounslowValue);
 
-  // 6. Recipe Costing (reflects Current Inventory items 1:1 + MadrasOps custom recipes in last 2 days)
-  const ckRecipeByKey = new Map<string, Record<string, unknown>>();
-  for (const r of recipeDocs) {
-    const pid = str(r.producedItemId).toLowerCase();
-    const nm = str(r.name).trim().toLowerCase();
-    if (pid) ckRecipeByKey.set(pid, r);
-    if (nm) ckRecipeByKey.set(nm, r);
-  }
-
-  const opsRecipeByKey = new Map<string, Record<string, unknown>>();
+  // 6. Recipe Costing (only added recipes in ops_recipes within the last 2 days)
   const recentOpsRecipes: Record<string, unknown>[] = [];
   for (const o of opsRecipeDocs) {
     const day = (str(o.updatedAt) || str(o.createdAt)).slice(0, 10);
     if (day && day < cutoffDate) continue;
     recentOpsRecipes.push(o);
-    const idKey = str(o.id).toLowerCase();
-    const nmKey = str(o.name).trim().toLowerCase();
-    const pidKey = str(o.producedItemId).toLowerCase();
-    if (idKey) opsRecipeByKey.set(idKey, o);
-    if (nmKey) opsRecipeByKey.set(nmKey, o);
-    if (pidKey) opsRecipeByKey.set(pidKey, o);
   }
 
   const inventoryByKey = new Map<string, HounslowInventoryRow>();
@@ -1592,88 +1577,13 @@ export async function getTrackingSnapshot(
     });
 
   const recipes: HounslowRecipeCostRow[] = [];
-  const emittedRecipeNames = new Set<string>();
+  const emittedRecipeIds = new Set<string>();
 
-  // 1) Mirror every Current Inventory item directly into Recipe Costing
-  for (const inv of inventory) {
-    const nmKey = inv.name.trim().toLowerCase();
-    if (emittedRecipeNames.has(nmKey)) continue;
-    emittedRecipeNames.add(nmKey);
-
-    const opsMatch =
-      opsRecipeByKey.get(inv.id.toLowerCase()) ??
-      opsRecipeByKey.get(nmKey) ??
-      (inv.ckItemId ? opsRecipeByKey.get(inv.ckItemId.toLowerCase()) : undefined);
-    const ckMatch =
-      (inv.ckItemId ? ckRecipeByKey.get(inv.ckItemId.toLowerCase()) : undefined) ??
-      ckRecipeByKey.get(nmKey);
-    const matchedDoc = opsMatch ?? ckMatch;
-    const isOpsCustom = Boolean(opsMatch);
-
-    const yieldQty = matchedDoc ? num(matchedDoc.yieldQty, 1) || 1 : 1;
-    const yieldUnit = matchedDoc ? str(matchedDoc.yieldUnit, inv.unit || 'kg') : inv.unit || 'kg';
-    const rawIngredients =
-      matchedDoc && Array.isArray(matchedDoc.ingredients)
-        ? (matchedDoc.ingredients as Record<string, unknown>[])
-        : [];
-    const components = buildComponents(rawIngredients, isOpsCustom);
-
-    const ingredientCostTotal =
-      components.length > 0
-        ? Number(components.reduce((s, c) => s + c.portionCost, 0).toFixed(2))
-        : Number((inv.costPerUnit > 0 ? inv.costPerUnit : inv.sellingPrice).toFixed(2));
-
-    const costPerUnit =
-      components.length > 0
-        ? Number((ingredientCostTotal / yieldQty).toFixed(2))
-        : Number((inv.costPerUnit > 0 ? inv.costPerUnit : inv.sellingPrice).toFixed(2));
-
-    const sellingPrice =
-      (opsMatch && num(opsMatch.sellingPrice) > 0 ? num(opsMatch.sellingPrice) : 0) ||
-      (inv.sellingPrice > 0 ? inv.sellingPrice : 0) ||
-      (matchedDoc ? num(matchedDoc.sellingPrice) : 0) ||
-      costPerUnit;
-
-    const grossProfitPerUnit = Number((sellingPrice - costPerUnit).toFixed(2));
-    const grossMarginPct =
-      sellingPrice > 0 ? Number(((grossProfitPerUnit / sellingPrice) * 100).toFixed(1)) : 0;
-    const foodCostPct =
-      sellingPrice > 0 ? Number(((costPerUnit / sellingPrice) * 100).toFixed(1)) : 0;
-
-    const hounslowSoldQty = inv.acceptedOrderQty || inv.availableQuantity;
-    const hounslowTotalSales = Number((hounslowSoldQty * sellingPrice).toFixed(2));
-    const hounslowTotalCost = Number((hounslowSoldQty * costPerUnit).toFixed(2));
-
-    recipes.push({
-      id: matchedDoc ? str(matchedDoc.id) : inv.id,
-      recipeCode: matchedDoc ? str(matchedDoc.recipeCode, inv.sku) : inv.sku,
-      menuItem: inv.name,
-      category: matchedDoc ? str(matchedDoc.category, inv.category) : inv.category,
-      yieldQty,
-      yieldUnit,
-      sellingPrice,
-      ingredientCostTotal,
-      costPerUnit,
-      grossProfitPerUnit,
-      grossMarginPct,
-      foodCostPct,
-      hounslowSoldQty,
-      hounslowTotalSales,
-      hounslowTotalCost,
-      batchCodes: inv.batchCodes.filter((c) => !c.startsWith('DEFICIT-')).slice(0, 6),
-      isActive: matchedDoc ? matchedDoc.isActive !== false : inv.isActive,
-      isCustom: isOpsCustom,
-      components,
-    });
-  }
-
-  // 2) Include any additional custom recipes created in MadrasOps (ops_recipes)
   for (const r of recentOpsRecipes) {
     const id = str(r.id);
     const name = str(r.name, 'Recipe').trim();
-    const nmKey = name.toLowerCase();
-    if (!id || emittedRecipeNames.has(nmKey)) continue;
-    emittedRecipeNames.add(nmKey);
+    if (!id || emittedRecipeIds.has(id)) continue;
+    emittedRecipeIds.add(id);
 
     const yieldQty = num(r.yieldQty, 1) || 1;
     const yieldUnit = str(r.yieldUnit, 'kg');
@@ -1685,12 +1595,20 @@ export async function getTrackingSnapshot(
       components.reduce((s, c) => s + c.portionCost, 0).toFixed(2)
     );
     const costPerUnit = Number((ingredientCostTotal / yieldQty).toFixed(2));
-    const sellingPrice = num(r.sellingPrice) || costPerUnit;
+    const sellingPrice = num(r.sellingPrice);
     const grossProfitPerUnit = Number((sellingPrice - costPerUnit).toFixed(2));
     const grossMarginPct =
       sellingPrice > 0 ? Number(((grossProfitPerUnit / sellingPrice) * 100).toFixed(1)) : 0;
     const foodCostPct =
       sellingPrice > 0 ? Number(((costPerUnit / sellingPrice) * 100).toFixed(1)) : 0;
+
+    const invMatch = inventoryByKey.get(name.toLowerCase());
+    const hounslowSoldQty = invMatch?.acceptedOrderQty ?? 0;
+    const hounslowTotalSales = Number((hounslowSoldQty * sellingPrice).toFixed(2));
+    const hounslowTotalCost = Number((hounslowSoldQty * costPerUnit).toFixed(2));
+    const linkedBatches = Array.from(
+      new Set(components.flatMap((c) => c.grnBatchCodes).filter((c) => c && !c.startsWith('DEFICIT-')))
+    ).slice(0, 6);
 
     recipes.push({
       id,
@@ -1705,10 +1623,10 @@ export async function getTrackingSnapshot(
       grossProfitPerUnit,
       grossMarginPct,
       foodCostPct,
-      hounslowSoldQty: 0,
-      hounslowTotalSales: 0,
-      hounslowTotalCost: 0,
-      batchCodes: [],
+      hounslowSoldQty,
+      hounslowTotalSales,
+      hounslowTotalCost,
+      batchCodes: linkedBatches,
       isActive: r.isActive !== false,
       isCustom: true,
       components,
