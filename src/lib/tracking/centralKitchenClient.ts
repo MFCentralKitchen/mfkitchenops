@@ -1056,10 +1056,13 @@ export async function getTrackingSnapshot(
       const disp = formatDisplayQty(qtyBase, baseUnitType);
       const actualPriceBase = num(ingInv?.actualPriceBase);
       const topLevelCost = num(ingInv?.topLevelCostPrice);
+      const explicitCost = num(ing.portionCost);
       const portionCost =
         actualPriceBase > 0
           ? Number((qtyBase * actualPriceBase).toFixed(2))
-          : Number((disp.qty * topLevelCost).toFixed(2));
+          : topLevelCost > 0
+          ? Number((disp.qty * topLevelCost).toFixed(2))
+          : explicitCost;
       const grnCodes = (stockInByItemId.get(itemId) ?? [])
         .map((s) => str(s.batchCode || s.invoiceNumber))
         .filter(Boolean)
@@ -1069,8 +1072,11 @@ export async function getTrackingSnapshot(
         itemId,
         ingredient: str(ing.itemName || ingInv?.name, 'Ingredient'),
         quantityBase: qtyBase,
-        unit: disp.unit,
-        costPerDisplayUnit: topLevelCost || Number((actualPriceBase * 1000).toFixed(2)),
+        unit: str(ing.unit, disp.unit),
+        costPerDisplayUnit:
+          topLevelCost ||
+          num(ing.costPerDisplayUnit) ||
+          Number((actualPriceBase * 1000).toFixed(2)),
         portionCost,
         availableStockBase: num(ingInv?.stockBase),
         grnBatchCodes: grnCodes,
@@ -1095,6 +1101,7 @@ export async function getTrackingSnapshot(
         : Number((costPerKg * packUnitQty).toFixed(2));
 
     const sellingPrice =
+      num(r.sellingPrice) ||
       num(storeItem?.price) ||
       num(ckItem?.topLevelSellingPrice) ||
       Number((costPerUnit * 1.45).toFixed(2));

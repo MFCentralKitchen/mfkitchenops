@@ -6,6 +6,7 @@ import {
   invalidateTrackingCache,
 } from '@/lib/tracking/centralKitchenClient';
 import { SESSION_COOKIE_NAME, verifySessionToken } from '@/lib/auth/sessionCookie';
+import { recordAuditLog } from '@/lib/tracking/auditLogger';
 
 export async function PATCH(
   request: NextRequest,
@@ -68,6 +69,16 @@ export async function PATCH(
     }
 
     invalidateTrackingCache();
+    void recordAuditLog({
+      user: session.email,
+      userRole: session.role,
+      action: 'Inventory Item Updated',
+      module: 'Inventory',
+      entity: String(body.title ?? id),
+      entityId: id,
+      details: `Updated fields: ${Object.keys(fields).join(', ')}`,
+      severity: 'info',
+    });
     return NextResponse.json({ ok: true, id });
   } catch (err) {
     console.error('Error updating inventory item:', err);
@@ -102,6 +113,16 @@ export async function DELETE(
     }
 
     invalidateTrackingCache();
+    void recordAuditLog({
+      user: session.email,
+      userRole: session.role,
+      action: 'Inventory Item Deleted',
+      module: 'Inventory',
+      entity: `Item ${id}`,
+      entityId: id,
+      details: `Deleted inventory item ${id}`,
+      severity: 'warning',
+    });
     return NextResponse.json({ ok: true, id });
   } catch (err) {
     console.error('Error deleting inventory item:', err);

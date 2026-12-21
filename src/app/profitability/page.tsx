@@ -1,230 +1,332 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import {
+  TrendingUp,
+  Download,
+  RefreshCw,
+  DollarSign,
+  Percent,
+  Trash2,
+  Building2,
+} from 'lucide-react';
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  BarChart,
+  Bar,
+} from 'recharts';
 import AppLayout from '@/components/AppLayout';
-import { TrendingUp, TrendingDown, Download } from 'lucide-react';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LineChart, Line, Legend } from 'recharts';
-import { useScopedRestaurant, NEW_RESTAURANTS } from '@/contexts/AuthContext';
-
-const baseRestaurantData = [
-  { restaurant: 'Hounslow', totalSales: 4820.50, ingredientCost: 1205.12, grossProfit: 3615.38, grossMarginPct: 75.0, foodCostPct: 25.0, wastage: 42.50, orders: 312 },
-  { restaurant: 'Reading', totalSales: 3640.20, ingredientCost: 1001.05, grossProfit: 2639.15, grossMarginPct: 72.5, foodCostPct: 27.5, wastage: 38.20, orders: 241 },
-  { restaurant: 'Dartford', totalSales: 2980.75, ingredientCost: 864.42, grossProfit: 2116.33, grossMarginPct: 71.0, foodCostPct: 29.0, wastage: 55.10, orders: 198 },
-  { restaurant: 'Leicester', totalSales: 3210.00, ingredientCost: 899.80, grossProfit: 2310.20, grossMarginPct: 72.0, foodCostPct: 28.0, wastage: 31.60, orders: 215 },
-];
-
-const newRestaurantData = NEW_RESTAURANTS.map((r) => {
-  const totalSales = Number((4820.5 * r.scale).toFixed(2));
-  const ingredientCost = Number((totalSales * (r.foodCostPct / 100)).toFixed(2));
-  return {
-    restaurant: r.name as string,
-    totalSales,
-    ingredientCost,
-    grossProfit: Number((totalSales - ingredientCost).toFixed(2)),
-    grossMarginPct: Number((100 - r.foodCostPct).toFixed(1)),
-    foodCostPct: r.foodCostPct,
-    wastage: Number((42.5 * r.scale).toFixed(2)),
-    orders: Math.round(312 * r.scale),
-  };
-});
-
-const allRestaurantData = [...baseRestaurantData, ...newRestaurantData];
-
-const baseTrendData = [
-  { week: 'W38', Hounslow: 74.2, Reading: 71.8, Dartford: 70.5, Leicester: 71.2 },
-  { week: 'W39', Hounslow: 75.1, Reading: 72.0, Dartford: 70.8, Leicester: 71.8 },
-  { week: 'W40', Hounslow: 74.8, Reading: 71.5, Dartford: 71.2, Leicester: 72.1 },
-  { week: 'W41', Hounslow: 75.0, Reading: 72.5, Dartford: 71.0, Leicester: 72.0 },
-];
-
-const trendData: Record<string, string | number>[] = baseTrendData.map((row, i) => {
-  const out: Record<string, string | number> = { ...row };
-  NEW_RESTAURANTS.forEach((r, idx) => {
-    const wobble = (((i * 3 + idx * 2) % 5) - 2) * 0.3;
-    out[r.name] = Number((100 - r.foodCostPct + wobble).toFixed(1));
-  });
-  return out;
-});
-
-const topItems = [
-  { item: 'Masala Dosa', sales: 383.52, cost: 20.16, margin: 94.7, qty: 48 },
-  { item: 'Idly', sales: 294.50, cost: 19.84, margin: 93.3, qty: 62 },
-  { item: 'Paneer Butter Masala', sales: 294.50, cost: 44.02, margin: 85.1, qty: 31 },
-  { item: 'Plain Dosa', sales: 244.65, cost: 13.30, margin: 94.6, qty: 35 },
-  { item: 'Vegetable Biryani', sales: 175.78, cost: 18.04, margin: 89.7, qty: 22 },
-];
-
-const COLORS: Record<string, string> = {
-  Hounslow: '#ED1C24',
-  Reading: '#F9B233',
-  Dartford: '#168447',
-  Leicester: '#6366F1',
-  ...Object.fromEntries(NEW_RESTAURANTS.map((r) => [r.name, r.color])),
-};
+import { useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
+import { matchesScope, useAuth } from '@/contexts/AuthContext';
+import { toast } from 'sonner';
 
 export default function ProfitabilityPage() {
-  const scope = useScopedRestaurant();
-  const restaurantData = scope ? allRestaurantData.filter((r) => r.restaurant === scope) : allRestaurantData;
-  const colorEntries = Object.entries(COLORS).filter(([key]) => !scope || key === scope);
-  const [period, setPeriod] = useState('This Week');
+  const { lockedRestaurant } = useAuth();
+  const { data, loading, refresh } = useHounslowTracking();
+  const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState<'sales' | 'margin' | 'qty'>('sales');
 
-  const totalSales = restaurantData.reduce((s, r) => s + r.totalSales, 0);
-  const totalCost = restaurantData.reduce((s, r) => s + r.ingredientCost, 0);
-  const totalProfit = restaurantData.reduce((s, r) => s + r.grossProfit, 0);
-  const avgMargin = (totalProfit / totalSales * 100).toFixed(1);
+  const comparisons = useMemo(() => {
+    const rows = data?.restaurantComparison ?? [];
+    return rows.filter((r) => matchesScope(lockedRestaurant, r.name));
+  }, [data?.restaurantComparison, lockedRestaurant]);
+
+  const totalSales = data?.summary.totalOrderValue ?? 0;
+  const estFoodCostPct = data?.summary.estimatedFoodCostPct ?? 0;
+  const estCogs = Number(((totalSales * estFoodCostPct) / 100).toFixed(2));
+  const wastageCost = data?.summary.totalWastageValue ?? 0;
+  const grossProfit = Number((totalSales - estCogs).toFixed(2));
+  const netMarginAfterWaste = Number((grossProfit - wastageCost).toFixed(2));
+  const grossMarginPct = totalSales > 0 ? Number(((grossProfit / totalSales) * 100).toFixed(1)) : 0;
+
+  const recipeRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = (data?.recipes ?? []).filter((r) => {
+      if (!q) return true;
+      return (
+        r.menuItem.toLowerCase().includes(q) ||
+        r.recipeCode.toLowerCase().includes(q) ||
+        r.category.toLowerCase().includes(q)
+      );
+    });
+    return [...list].sort((a, b) => {
+      if (sortBy === 'margin') return b.grossMarginPct - a.grossMarginPct;
+      if (sortBy === 'qty') return b.hounslowSoldQty - a.hounslowSoldQty;
+      return b.hounslowTotalSales - a.hounslowTotalSales;
+    });
+  }, [data?.recipes, search, sortBy]);
+
+  const exportCsv = () => {
+    const headers = ['Menu Item', 'Code', 'Category', 'Sold Qty', 'Sales (£)', 'Est Cost (£)', 'Unit Cost (£)', 'Selling (£)', 'Margin %'];
+    const lines = recipeRows.map((r) =>
+      [
+        `"${r.menuItem.replace(/"/g, '""')}"`,
+        r.recipeCode,
+        `"${r.category.replace(/"/g, '""')}"`,
+        r.hounslowSoldQty,
+        r.hounslowTotalSales.toFixed(2),
+        r.hounslowTotalCost.toFixed(2),
+        r.costPerUnit.toFixed(2),
+        r.sellingPrice.toFixed(2),
+        `${r.grossMarginPct.toFixed(1)}%`,
+      ].join(',')
+    );
+    const csv = [headers.join(','), ...lines].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `profitability-report-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success('Profitability CSV downloaded');
+  };
 
   return (
     <AppLayout>
       <div className="flex items-start justify-between mb-6 flex-wrap gap-4">
         <div>
-          <h1 className="page-title">Profitability</h1>
+          <h1 className="page-title flex items-center gap-2">
+            <TrendingUp size={22} style={{ color: 'var(--primary)' }} /> Profitability & Margin P&amp;L
+          </h1>
           <p style={{ fontSize: 13.5, color: 'var(--muted-foreground)', marginTop: 4 }}>
-            {scope ? `Gross margin, food cost % and contribution at ${NEW_RESTAURANTS.some((r) => r.name === scope) ? scope : `Madras Flavours ${scope}`}` : 'Gross margin, food cost % and contribution across all locations'}
+            Live revenue, recipe COGS, wastage impact, and location margins for{' '}
+            <strong>{data?.summary.restaurantName || 'All Restaurants'}</strong>.
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <select className="input-field" style={{ width: 140 }} value={period} onChange={(e) => setPeriod(e.target.value)}>
-            {['Today', 'This Week', 'This Month', 'Last Month'].map(p => <option key={p}>{p}</option>)}
-          </select>
-          <button className="btn-secondary" style={{ padding: '8px 12px' }}><Download size={14} /> Export</button>
+          <button type="button" className="btn-secondary" onClick={() => void refresh()}>
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Sync Live Data
+          </button>
+          <button type="button" className="btn-primary" onClick={exportCsv}>
+            <Download size={14} /> Export P&amp;L CSV
+          </button>
         </div>
       </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+      {/* KPI Row */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         <div className="metric-card">
-          <p className="label-text">Total Sales</p>
-          <p className="metric-value" style={{ color: '#166534' }}>£{totalSales.toFixed(2)}</p>
+          <div className="flex items-center justify-between">
+            <p className="label-text">Total Revenue</p>
+            <DollarSign size={16} style={{ color: 'var(--primary)' }} />
+          </div>
+          <p className="metric-value">£{totalSales.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+          <p style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>
+            {data?.summary.totalOrders ?? 0} live orders · £{(data?.summary.paidOrderValue ?? 0).toFixed(2)} paid
+          </p>
         </div>
+
         <div className="metric-card">
-          <p className="label-text">Ingredient Cost</p>
-          <p className="metric-value" style={{ color: '#991B1B' }}>£{totalCost.toFixed(2)}</p>
+          <div className="flex items-center justify-between">
+            <p className="label-text">Gross Profit (Est. COGS)</p>
+            <Percent size={16} style={{ color: '#16A34A' }} />
+          </div>
+          <p className="metric-value" style={{ color: '#166534' }}>
+            £{grossProfit.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          </p>
+          <p style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>
+            {grossMarginPct}% gross margin · {estFoodCostPct}% food cost
+          </p>
         </div>
+
         <div className="metric-card">
-          <p className="label-text">Gross Profit</p>
-          <p className="metric-value" style={{ color: '#166534' }}>£{totalProfit.toFixed(2)}</p>
+          <div className="flex items-center justify-between">
+            <p className="label-text">Wastage Erosion</p>
+            <Trash2 size={16} style={{ color: '#DC2626' }} />
+          </div>
+          <p className="metric-value" style={{ color: '#991B1B' }}>
+            £{wastageCost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          </p>
+          <p style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>
+            {data?.summary.totalWastageCount ?? 0} recorded wastage events
+          </p>
         </div>
+
         <div className="metric-card">
-          <p className="label-text">Avg Gross Margin</p>
-          <p className="metric-value" style={{ color: '#166534' }}>{avgMargin}%</p>
+          <div className="flex items-center justify-between">
+            <p className="label-text">Net Contribution</p>
+            <Building2 size={16} style={{ color: 'var(--primary)' }} />
+          </div>
+          <p className="metric-value">
+            £{netMarginAfterWaste.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          </p>
+          <p style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>
+            After COGS &amp; wastage deduction
+          </p>
         </div>
       </div>
 
+      {/* Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-        {/* Restaurant Comparison Bar Chart */}
         <div className="card">
-          <h3 style={{ fontSize: 14, fontWeight: 600, marginBottom: 16 }}>Sales vs Ingredient Cost by Location</h3>
-          <ResponsiveContainer width="100%" height={240}>
-            <BarChart data={restaurantData} margin={{ top: 0, right: 10, left: 0, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-              <XAxis dataKey="restaurant" tick={{ fontSize: 11 }} />
-              <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => `£${v}`} />
-              <Tooltip formatter={(v: number) => `£${v.toFixed(2)}`} />
-              <Legend wrapperStyle={{ fontSize: 11 }} />
-              <Bar dataKey="totalSales" name="Total Sales" fill="#168447" radius={[3, 3, 0, 0]} />
-              <Bar dataKey="ingredientCost" name="Ingredient Cost" fill="#ED1C24" radius={[3, 3, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
+          <h2 className="section-title mb-1">Daily Sales vs Estimated Cost</h2>
+          <p style={{ fontSize: 12.5, color: 'var(--muted-foreground)', marginBottom: 14 }}>
+            Calculated from live order totals &amp; recipe food cost ratios
+          </p>
+          <div style={{ height: 270 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={data?.orderTrend ?? []}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
+                <XAxis dataKey="date" tick={{ fontSize: 11 }} />
+                <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => `£${v}`} />
+                <Tooltip formatter={(val: unknown) => `£${Number(val ?? 0).toFixed(2)}`} />
+                <Area type="monotone" dataKey="sales" name="Sales" stroke="#991B22" fill="#FEE2E2" strokeWidth={2} />
+                <Area type="monotone" dataKey="estimatedCost" name="Est. Cost" stroke="#2563EB" fill="#DBEAFE" strokeWidth={2} />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
         </div>
 
-        {/* Margin Trend */}
         <div className="card">
-          <h3 style={{ fontSize: 14, fontWeight: 600, marginBottom: 16 }}>Gross Margin % Trend by Location</h3>
-          <ResponsiveContainer width="100%" height={240}>
-            <LineChart data={trendData} margin={{ top: 0, right: 10, left: 0, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-              <XAxis dataKey="week" tick={{ fontSize: 11 }} />
-              <YAxis domain={[65, 80]} tick={{ fontSize: 11 }} tickFormatter={(v) => `${v}%`} />
-              <Tooltip formatter={(v: number) => `${v.toFixed(1)}%`} />
-              <Legend wrapperStyle={{ fontSize: 11 }} />
-              {colorEntries.map(([key, color]) => (
-                <Line key={key} type="monotone" dataKey={key} stroke={color} strokeWidth={2} dot={{ r: 3 }} />
-              ))}
-            </LineChart>
-          </ResponsiveContainer>
+          <h2 className="section-title mb-1">Location Revenue Comparison</h2>
+          <p style={{ fontSize: 12.5, color: 'var(--muted-foreground)', marginBottom: 14 }}>
+            Sales vs unpaid balance &amp; wastage across outlets
+          </p>
+          <div style={{ height: 270 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={comparisons}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
+                <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => `£${v}`} />
+                <Tooltip formatter={(val: unknown) => `£${Number(val ?? 0).toFixed(2)}`} />
+                <Bar dataKey="paidAmount" name="Paid (£)" fill="#16A34A" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="pendingAmount" name="Pending (£)" fill="#D97706" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
         </div>
       </div>
 
-      {/* Restaurant Table */}
+      {/* Store P&L Table */}
       <div className="card p-0 overflow-hidden mb-6">
-        <div className="px-4 py-3 border-b" style={{ borderColor: 'var(--border)' }}>
-          <h3 style={{ fontSize: 14, fontWeight: 600 }}>Restaurant Profitability Breakdown</h3>
+        <div className="px-5 py-4 border-b flex items-center justify-between" style={{ borderColor: 'var(--border)' }}>
+          <div>
+            <h2 className="section-title">Outlet P&amp;L Breakdown</h2>
+            <p style={{ fontSize: 12.5, color: 'var(--muted-foreground)' }}>
+              Real-time invoicing &amp; wastage totals per restaurant
+            </p>
+          </div>
         </div>
         <div className="overflow-x-auto">
           <table className="data-table">
             <thead>
               <tr>
                 <th>Restaurant</th>
-                <th>Orders</th>
-                <th>Total Sales</th>
-                <th>Ingredient Cost</th>
-                <th>Gross Profit</th>
-                <th>Gross Margin %</th>
-                <th>Food Cost %</th>
-                <th>Wastage</th>
+                <th className="text-right">Orders</th>
+                <th className="text-right">Total Sales</th>
+                <th className="text-right">Paid</th>
+                <th className="text-right">Pending</th>
+                <th className="text-right">Wastage Loss</th>
+                <th className="text-right">Tracked Lines</th>
               </tr>
             </thead>
             <tbody>
-              {restaurantData.map((r) => (
-                <tr key={r.restaurant}>
-                  <td style={{ fontWeight: 600, fontSize: 13 }}>{r.restaurant}</td>
-                  <td style={{ fontSize: 12 }}>{r.orders}</td>
-                  <td style={{ fontSize: 13, fontWeight: 600, color: '#166534' }}>£{r.totalSales.toFixed(2)}</td>
-                  <td style={{ fontSize: 12, color: '#991B1B' }}>£{r.ingredientCost.toFixed(2)}</td>
-                  <td style={{ fontSize: 13, fontWeight: 600 }}>£{r.grossProfit.toFixed(2)}</td>
-                  <td>
-                    <div className="flex items-center gap-2">
-                      <div style={{ flex: 1, height: 6, background: 'var(--border)', borderRadius: 3 }}>
-                        <div style={{ width: `${r.grossMarginPct}%`, height: '100%', background: '#168447', borderRadius: 3 }} />
-                      </div>
-                      <span style={{ fontSize: 12, fontWeight: 600, color: '#166534', minWidth: 40 }}>{r.grossMarginPct.toFixed(1)}%</span>
-                    </div>
+              {comparisons.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
+                    {loading ? 'Loading live restaurant data...' : 'No outlet records available.'}
                   </td>
-                  <td style={{ fontSize: 12, color: r.foodCostPct > 30 ? '#991B1B' : '#166534', fontWeight: 600 }}>{r.foodCostPct.toFixed(1)}%</td>
-                  <td style={{ fontSize: 12, color: '#991B1B' }}>£{r.wastage.toFixed(2)}</td>
                 </tr>
-              ))}
+              ) : (
+                comparisons.map((loc) => (
+                  <tr key={loc.id}>
+                    <td className="font-semibold">{loc.name}</td>
+                    <td className="text-right tabular-nums">{loc.ordersCount}</td>
+                    <td className="text-right font-semibold tabular-nums">£{loc.totalSales.toFixed(2)}</td>
+                    <td className="text-right tabular-nums" style={{ color: '#166534' }}>£{loc.paidAmount.toFixed(2)}</td>
+                    <td className="text-right tabular-nums" style={{ color: '#B45309' }}>£{loc.pendingAmount.toFixed(2)}</td>
+                    <td className="text-right tabular-nums" style={{ color: '#991B1B' }}>
+                      £{loc.wastageValue.toFixed(2)} ({loc.wastageCount})
+                    </td>
+                    <td className="text-right tabular-nums">
+                      {loc.trackedLines}
+                      {loc.deficitLines > 0 && (
+                        <span className="ml-1 text-xs" style={{ color: '#DC2626' }}>
+                          ({loc.deficitLines} deficit)
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
       </div>
 
-      {/* Top Menu Items */}
+      {/* Menu Recipe Margin Table */}
       <div className="card p-0 overflow-hidden">
-        <div className="px-4 py-3 border-b" style={{ borderColor: 'var(--border)' }}>
-          <h3 style={{ fontSize: 14, fontWeight: 600 }}>Top Menu Items by Sales</h3>
+        <div className="px-5 py-4 border-b flex flex-wrap items-center justify-between gap-3" style={{ borderColor: 'var(--border)' }}>
+          <div>
+            <h2 className="section-title">Recipe Cost &amp; Contribution Ranking</h2>
+            <p style={{ fontSize: 12.5, color: 'var(--muted-foreground)' }}>
+              {recipeRows.length} recipes synced from Central Kitchen
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              className="input-field"
+              style={{ width: 220 }}
+              placeholder="Filter recipe or category..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            <select
+              className="input-field"
+              style={{ width: 170 }}
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as 'sales' | 'margin' | 'qty')}
+            >
+              <option value="sales">Sort by Sales</option>
+              <option value="margin">Sort by Margin %</option>
+              <option value="qty">Sort by Qty Sold</option>
+            </select>
+          </div>
         </div>
         <div className="overflow-x-auto">
           <table className="data-table">
             <thead>
               <tr>
-                <th>Menu Item</th>
-                <th>Qty Sold</th>
-                <th>Total Sales</th>
-                <th>Ingredient Cost</th>
-                <th>Gross Margin %</th>
+                <th>Recipe / Menu Item</th>
+                <th>Category</th>
+                <th className="text-right">Unit Cost</th>
+                <th className="text-right">Selling Price</th>
+                <th className="text-right">Gross Profit</th>
+                <th className="text-right">Margin %</th>
+                <th className="text-right">Ordered Qty</th>
+                <th className="text-right">Total Sales</th>
               </tr>
             </thead>
             <tbody>
-              {topItems.map((item) => (
-                <tr key={item.item}>
-                  <td style={{ fontSize: 13, fontWeight: 500 }}>{item.item}</td>
-                  <td style={{ fontSize: 12 }}>{item.qty}</td>
-                  <td style={{ fontSize: 13, fontWeight: 600, color: '#166534' }}>£{item.sales.toFixed(2)}</td>
-                  <td style={{ fontSize: 12, color: '#991B1B' }}>£{item.cost.toFixed(2)}</td>
+              {recipeRows.slice(0, 40).map((r) => (
+                <tr key={r.id}>
                   <td>
-                    <span style={{ fontSize: 12, fontWeight: 700, color: item.margin > 90 ? '#166534' : '#92400E' }}>
-                      {item.margin > 90 ? <TrendingUp size={12} style={{ display: 'inline', marginRight: 3 }} /> : <TrendingDown size={12} style={{ display: 'inline', marginRight: 3 }} />}
-                      {item.margin.toFixed(1)}%
+                    <p className="font-semibold">{r.menuItem}</p>
+                    <p style={{ fontSize: 11, color: 'var(--muted-foreground)', fontFamily: 'monospace' }}>{r.recipeCode}</p>
+                  </td>
+                  <td><span className="badge badge-neutral">{r.category}</span></td>
+                  <td className="text-right tabular-nums">£{r.costPerUnit.toFixed(2)}</td>
+                  <td className="text-right tabular-nums font-medium">£{r.sellingPrice.toFixed(2)}</td>
+                  <td className="text-right tabular-nums" style={{ color: '#166534' }}>£{r.grossProfitPerUnit.toFixed(2)}</td>
+                  <td className="text-right">
+                    <span className={`badge ${r.grossMarginPct >= 50 ? 'badge-success' : r.grossMarginPct >= 30 ? 'badge-warning' : 'badge-danger'}`}>
+                      {r.grossMarginPct.toFixed(1)}%
                     </span>
                   </td>
+                  <td className="text-right tabular-nums">{r.hounslowSoldQty}</td>
+                  <td className="text-right tabular-nums font-semibold">£{r.hounslowTotalSales.toFixed(2)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
-        <div className="px-4 py-3 border-t" style={{ borderColor: 'var(--border)', fontSize: 11, color: '#92400E' }}>
-          ⚠ DEMO DATA — Ingredient costs are illustrative. Gross margin shown is ingredient-only contribution, not net profit after labour and overheads.
         </div>
       </div>
     </AppLayout>

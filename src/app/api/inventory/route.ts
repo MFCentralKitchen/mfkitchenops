@@ -6,6 +6,7 @@ import {
   invalidateTrackingCache,
 } from '@/lib/tracking/centralKitchenClient';
 import { SESSION_COOKIE_NAME, verifySessionToken } from '@/lib/auth/sessionCookie';
+import { recordAuditLog } from '@/lib/tracking/auditLogger';
 
 export async function POST(request: NextRequest) {
   const session = verifySessionToken(request.cookies.get(SESSION_COOKIE_NAME)?.value);
@@ -58,6 +59,16 @@ export async function POST(request: NextRequest) {
     }
 
     invalidateTrackingCache();
+    void recordAuditLog({
+      user: session.email,
+      userRole: session.role,
+      action: 'Inventory Item Added',
+      module: 'Inventory',
+      entity: title,
+      entityId: docId,
+      details: `Added ${title} (${payload.availableQuantity} ${payload.units} @ £${Number(payload.price).toFixed(2)})`,
+      severity: 'info',
+    });
     return NextResponse.json({ ok: true, id: docId });
   } catch (err) {
     console.error('Error creating inventory item:', err);

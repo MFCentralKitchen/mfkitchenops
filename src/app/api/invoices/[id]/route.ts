@@ -6,6 +6,7 @@ import {
   invalidateTrackingCache,
 } from '@/lib/tracking/centralKitchenClient';
 import { SESSION_COOKIE_NAME, verifySessionToken } from '@/lib/auth/sessionCookie';
+import { recordAuditLog } from '@/lib/tracking/auditLogger';
 
 export async function PATCH(
   request: NextRequest,
@@ -68,6 +69,16 @@ export async function PATCH(
     }
 
     invalidateTrackingCache();
+    void recordAuditLog({
+      user: session.email,
+      userRole: session.role,
+      action: body.paymentStatus === 'paid' || body.isBillPaid === true ? 'Invoice Marked Paid' : 'Invoice Updated',
+      module: 'Orders & Invoices',
+      entity: `Invoice ${id}`,
+      entityId: id,
+      details: `Updated fields: ${Object.keys(fields).join(', ')}`,
+      severity: 'info',
+    });
     return NextResponse.json({ ok: true, id });
   } catch (err) {
     console.error('Error updating invoice:', err);
@@ -105,6 +116,16 @@ export async function DELETE(
     }
 
     invalidateTrackingCache();
+    void recordAuditLog({
+      user: session.email,
+      userRole: session.role,
+      action: 'Invoice Deleted',
+      module: 'Orders & Invoices',
+      entity: `Invoice ${id}`,
+      entityId: id,
+      details: `Removed invoice/order document ${id}`,
+      severity: 'warning',
+    });
     return NextResponse.json({ ok: true, id });
   } catch (err) {
     console.error('Error deleting invoice:', err);

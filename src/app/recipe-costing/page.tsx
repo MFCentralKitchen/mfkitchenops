@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import AppLayout from '@/components/AppLayout';
 import {
@@ -17,14 +17,8 @@ import {
   Save,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { doc, setDoc } from 'firebase/firestore';
-import { db } from '@/lib/firebase';
-import { Collections } from '@/lib/collections';
 import { useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
 import { HounslowRecipeCostRow, RecipeComponentCost } from '@/lib/tracking/types';
-
-const CUSTOM_RECIPES_KEY = 'madrasops-custom-recipes-v1';
-const RECIPE_EDITS_KEY = 'madrasops-recipe-edits-v1';
 
 interface EditableIngredientDraft {
   itemId: string;
@@ -48,24 +42,6 @@ interface RecipeEditorDraft {
   isActive: boolean;
   selectedQty: number;
   components: EditableIngredientDraft[];
-}
-
-function readStoredMap<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
-
-function writeStoredMap<T>(key: string, val: T) {
-  try {
-    localStorage.setItem(key, JSON.stringify(val));
-  } catch {
-    // ignore
-  }
 }
 
 function buildRecipeRowFromDraft(draft: RecipeEditorDraft, existing?: HounslowRecipeCostRow): HounslowRecipeCostRow {
@@ -128,23 +104,12 @@ export default function RecipeCostingPage() {
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [customRecipes, setCustomRecipes] = useState<HounslowRecipeCostRow[]>([]);
-  const [editedRecipes, setEditedRecipes] = useState<Record<string, HounslowRecipeCostRow>>({});
   const [editorDraft, setEditorDraft] = useState<RecipeEditorDraft | null>(null);
   const [pickerItemId, setPickerItemId] = useState('');
-
-  useEffect(() => {
-    setCustomRecipes(readStoredMap<HounslowRecipeCostRow[]>(CUSTOM_RECIPES_KEY, []));
-    setEditedRecipes(readStoredMap<Record<string, HounslowRecipeCostRow>>(RECIPE_EDITS_KEY, {}));
-  }, []);
+  const [savingDraft, setSavingDraft] = useState(false);
 
   const ckCatalog = data?.ckInventoryCatalog ?? [];
-
-  const recipeData = useMemo(() => {
-    const base = (data?.recipes ?? []).map((r) => editedRecipes[r.id] ?? r);
-    const mergedCustom = customRecipes.map((c) => editedRecipes[c.id] ?? c);
-    return [...mergedCustom, ...base];
-  }, [data?.recipes, customRecipes, editedRecipes]);
+  const recipeData = useMemo(() => data?.recipes ?? [], [data?.recipes]);
 
   const categories = useMemo(
     () => ['All', ...Array.from(new Set(recipeData.map((r) => r.category)))],
@@ -263,7 +228,7 @@ export default function RecipeCostingPage() {
     });
   };
 
-  const saveDraft = () => {
+  const saveDraft = async () => {
     if (!editorDraft) return;
     if (!editorDraft.menuItem.trim()) {
       toast.error('Please enter a recipe name');
@@ -277,28 +242,50 @@ export default function RecipeCostingPage() {
     const existing = recipeData.find((r) => r.id === editorDraft.id);
     const updatedRow = buildRecipeRowFromDraft(editorDraft, existing);
 
-    if (editorDraft.isNew && !customRecipes.some((c) => c.id === updatedRow.id)) {
-      const nextCustom = [updatedRow, ...customRecipes];
-      setCustomRecipes(nextCustom);
-      writeStoredMap(CUSTOM_RECIPES_KEY, nextCustom);
-    } else if (customRecipes.some((c) => c.id === updatedRow.id)) {
-      const nextCustom = customRecipes.map((c) => (c.id === updatedRow.id ? updatedRow : c));
-      setCustomRecipes(nextCustom);
-      writeStoredMap(CUSTOM_RECIPES_KEY, nextCustom);
-    } else {
-      const nextEdits = { ...editedRecipes, [updatedRow.id]: updatedRow };
-      setEditedRecipes(nextEdits);
-      writeStoredMap(RECIPE_EDITS_KEY, nextEdits);
+    const ingredientsPayload = updatedRow.components.map((c) => ({
+      itemId: c.itemId,
+      itemName: c.ingredient,
+      quantityBase: c.quantityBase,
+      baseUnitType: c.unit === 'l' || c.unit === 'ml' ? 'l' : c.unit === 'pcs' ? 'pcs' : 'kg',
+      unit: c.unit,
+      costPerDisplayUnit: c.costPerDisplayUnit,
+      portionCost: c.portionCost,
+    }));
+
+    setSavingDraft(true);
+    try {
+      const endpoint = editorDraft.isNew
+        ? '/api/recipes'
+        : `/api/recipes/${encodeURIComponent(updatedRow.id)}`;
+      const method = editorDraft.isNew ? 'POST' : 'PATCH';
+      const res = await fetch(endpoint, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: updatedRow.menuItem,
+          recipeCode: updatedRow.recipeCode,
+          category: updatedRow.category,
+          yieldQty: updatedRow.yieldQty,
+          yieldUnit: updatedRow.yieldUnit,
+          sellingPrice: updatedRow.sellingPrice,
+          isActive: updatedRow.isActive,
+          ingredients: ingredientsPayload,
+        }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || 'Failed to save recipe');
+      }
+      await refresh();
+      toast.success(`Recipe "${updatedRow.menuItem}" saved`, {
+        description: `Cost/unit: £${updatedRow.costPerUnit.toFixed(2)} · Margin: ${updatedRow.grossMarginPct}%`,
+      });
+      setEditorDraft(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to save recipe');
+    } finally {
+      setSavingDraft(false);
     }
-
-    void setDoc(doc(db, Collections.SETTINGS, `recipe_${updatedRow.id}`), updatedRow, { merge: true }).catch(() => {
-      // Optional Firestore backup if provisioned
-    });
-
-    toast.success(`Recipe "${updatedRow.menuItem}" saved`, {
-      description: `Cost/unit: £${updatedRow.costPerUnit.toFixed(2)} · Margin: ${updatedRow.grossMarginPct}%`,
-    });
-    setEditorDraft(null);
   };
 
   // Live quantity-based pricing calculation inside the modal
@@ -865,8 +852,8 @@ export default function RecipeCostingPage() {
               <button type="button" className="btn-secondary" onClick={() => setEditorDraft(null)}>
                 Cancel
               </button>
-              <button type="button" className="btn-primary" onClick={saveDraft}>
-                <Save size={14} /> Save Recipe &amp; Pricing
+              <button type="button" className="btn-primary" disabled={savingDraft} onClick={() => void saveDraft()}>
+                <Save size={14} /> {savingDraft ? 'Saving...' : 'Save Recipe & Pricing'}
               </button>
             </div>
           </div>

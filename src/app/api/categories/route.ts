@@ -1,0 +1,71 @@
+import { NextRequest, NextResponse } from 'next/server';
+import {
+  CK_FIRESTORE_BASE,
+  encodeFirestoreValue,
+  fetchCollection,
+  FirestoreValue,
+  invalidateTrackingCache,
+} from '@/lib/tracking/centralKitchenClient';
+import { recordAuditLog } from '@/lib/tracking/auditLogger';
+import { SESSION_COOKIE_NAME, verifySessionToken } from '@/lib/auth/sessionCookie';
+
+export async function GET() {
+  try {
+    const docs = await fetchCollection('inventoryCategory', 100);
+    const categories = docs.map((d) => ({
+      id: String(d.id),
+      name: String(d.category || d.name || 'Category'),
+      isActive: d.isActive !== false,
+    }));
+    return NextResponse.json({ categories });
+  } catch {
+    return NextResponse.json({ error: 'Failed to load categories' }, { status: 500 });
+  }
+}
+
+export async function POST(request: NextRequest) {
+  const session = verifySessionToken(request.cookies.get(SESSION_COOKIE_NAME)?.value);
+  if (!session) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+  try {
+    const body = (await request.json()) as { category?: string; isActive?: boolean };
+    const category = String(body.category ?? '').trim();
+    if (!category) {
+      return NextResponse.json({ error: 'Category name is required' }, { status: 400 });
+    }
+
+    const fields: Record<string, FirestoreValue> = {
+      category: encodeFirestoreValue(category),
+      isActive: encodeFirestoreValue(body.isActive !== false),
+      createdAt: encodeFirestoreValue(new Date().toISOString()),
+    };
+
+    const res = await fetch(`${CK_FIRESTORE_BASE}/inventoryCategory`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields }),
+    });
+    if (!res.ok) {
+      const errText = await res.text();
+      return NextResponse.json({ error: `Create category failed: ${errText}` }, { status: res.status });
+    }
+
+    invalidateTrackingCache();
+    void recordAuditLog({
+      user: session.name,
+      userRole: session.role,
+      action: 'CATEGORY_CREATED',
+      module: 'Inventory',
+      entity: 'Category',
+      entityId: category,
+      details: `Created inventory category "${category}"`,
+      restaurant: session.restaurant ?? 'All',
+    });
+
+    return NextResponse.json({ ok: true });
+  } catch {
+    return NextResponse.json({ error: 'Failed to create category' }, { status: 500 });
+  }
+}

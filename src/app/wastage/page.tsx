@@ -3,13 +3,81 @@
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import AppLayout from '@/components/AppLayout';
-import { Search, RefreshCw } from 'lucide-react';
+import { Search, RefreshCw, Plus, X, Save } from 'lucide-react';
+import { toast } from 'sonner';
 import { useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
+
+const WASTE_REASONS = ['Expired / Past Use-By', 'Spoilage / Temperature', 'Prep Trim / Cooking Loss', 'Damaged Packaging', 'Overproduction', 'Other'];
 
 export default function WastagePage() {
   const { data, loading, error, refresh } = useHounslowTracking();
   const [search, setSearch] = useState('');
   const [reasonFilter, setReasonFilter] = useState('All');
+  const [recordOpen, setRecordOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [form, setForm] = useState({
+    sourceItemId: '',
+    itemName: '',
+    wastedQuantity: 1,
+    unit: 'kg',
+    estimatedValue: 0,
+    reason: WASTE_REASONS[0],
+    description: '',
+    date: new Date().toISOString().slice(0, 10),
+  });
+
+  const handleSelectItem = (itemId: string) => {
+    const inv = (data?.inventory ?? []).find((i) => i.id === itemId);
+    if (!inv) {
+      setForm((f) => ({ ...f, sourceItemId: '', itemName: '' }));
+      return;
+    }
+    const unitCost = inv.costPerUnit > 0 ? inv.costPerUnit : inv.sellingPrice;
+    setForm((f) => ({
+      ...f,
+      sourceItemId: inv.ckItemId || inv.id,
+      itemName: inv.name,
+      unit: inv.unit || 'kg',
+      estimatedValue: Number((f.wastedQuantity * unitCost).toFixed(2)),
+    }));
+  };
+
+  const handleRecordWastage = async () => {
+    if (!form.itemName.trim()) {
+      toast.error('Enter or select an item name');
+      return;
+    }
+    if (!(form.wastedQuantity > 0)) {
+      toast.error('Enter wasted quantity > 0');
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await fetch('/api/wastage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(form),
+      });
+      if (!res.ok) throw new Error('Failed to record wastage');
+      await refresh();
+      toast.success(`Wastage logged for ${form.itemName}`);
+      setRecordOpen(false);
+      setForm({
+        sourceItemId: '',
+        itemName: '',
+        wastedQuantity: 1,
+        unit: 'kg',
+        estimatedValue: 0,
+        reason: WASTE_REASONS[0],
+        description: '',
+        date: new Date().toISOString().slice(0, 10),
+      });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Unable to log wastage');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const wastageData = data?.wastage ?? [];
 
@@ -43,9 +111,14 @@ export default function WastagePage() {
             Live wastage records for {data?.restaurant.name ?? 'All Restaurants'} linked to Central Kitchen batch codes
           </p>
         </div>
-        <button className="btn-secondary" style={{ padding: '8px 12px' }} onClick={() => void refresh()}>
-          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Sync Live Data
-        </button>
+        <div className="flex items-center gap-2">
+          <button className="btn-secondary" style={{ padding: '8px 12px' }} onClick={() => void refresh()}>
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Sync Live Data
+          </button>
+          <button className="btn-primary" style={{ padding: '8px 14px' }} onClick={() => setRecordOpen(true)}>
+            <Plus size={14} /> Record Wastage
+          </button>
+        </div>
       </div>
 
       {/* Summary Cards */}
@@ -165,6 +238,122 @@ export default function WastagePage() {
           </table>
         </div>
       </div>
+
+      {recordOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: 'rgba(15, 23, 42, 0.5)' }}
+          onClick={() => setRecordOpen(false)}
+        >
+          <div className="card w-full max-w-lg" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="section-title">Record Wastage Incident</h2>
+              <button type="button" className="btn-ghost" onClick={() => setRecordOpen(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="label-text block mb-1">Link to Live Inventory SKU (optional)</label>
+                <select
+                  className="input-field"
+                  value={(data?.inventory ?? []).find((i) => (i.ckItemId || i.id) === form.sourceItemId)?.id || ''}
+                  onChange={(e) => handleSelectItem(e.target.value)}
+                >
+                  <option value="">-- Custom / Manual Item --</option>
+                  {(data?.inventory ?? []).map((inv) => (
+                    <option key={inv.id} value={inv.id}>
+                      {inv.name} ({inv.sku})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="label-text block mb-1">Item Name *</label>
+                <input
+                  type="text"
+                  className="input-field"
+                  value={form.itemName}
+                  onChange={(e) => setForm({ ...form, itemName: e.target.value })}
+                  placeholder="e.g. Dosa Batter"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="label-text block mb-1">Quantity *</label>
+                  <input
+                    type="number"
+                    min={0.1}
+                    step={0.1}
+                    className="input-field"
+                    value={form.wastedQuantity}
+                    onChange={(e) => setForm({ ...form, wastedQuantity: Number(e.target.value) })}
+                  />
+                </div>
+                <div>
+                  <label className="label-text block mb-1">Unit</label>
+                  <input
+                    type="text"
+                    className="input-field"
+                    value={form.unit}
+                    onChange={(e) => setForm({ ...form, unit: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="label-text block mb-1">Est. Value (£)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={0.01}
+                    className="input-field"
+                    value={form.estimatedValue}
+                    onChange={(e) => setForm({ ...form, estimatedValue: Number(e.target.value) })}
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="label-text block mb-1">Reason</label>
+                  <select
+                    className="input-field"
+                    value={form.reason}
+                    onChange={(e) => setForm({ ...form, reason: e.target.value })}
+                  >
+                    {WASTE_REASONS.map((r) => (
+                      <option key={r} value={r}>{r}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="label-text block mb-1">Date</label>
+                  <input
+                    type="date"
+                    className="input-field"
+                    value={form.date}
+                    onChange={(e) => setForm({ ...form, date: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="label-text block mb-1">Notes</label>
+                <input
+                  type="text"
+                  className="input-field"
+                  value={form.description}
+                  onChange={(e) => setForm({ ...form, description: e.target.value })}
+                  placeholder="Optional batch note or reason detail"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 mt-5">
+              <button type="button" className="btn-secondary" onClick={() => setRecordOpen(false)}>Cancel</button>
+              <button type="button" className="btn-primary" disabled={saving} onClick={() => void handleRecordWastage()}>
+                <Save size={14} /> {saving ? 'Saving...' : 'Submit Wastage'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </AppLayout>
   );
 }

@@ -1,11 +1,15 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { collection, doc, onSnapshot, orderBy, query, setDoc, writeBatch } from 'firebase/firestore';
-import { db } from '@/lib/firebase';
-import { Collections } from '@/lib/collections';
+import { toast } from 'sonner';
 
-export type PurchaseSource = 'Central Kitchen' | 'KTC Wholesale' | 'Spice Route Foods' | 'Fresh Fields Produce' | 'Dairy Direct UK' | 'Local Cash & Carry';
+export type PurchaseSource =
+  | 'Central Kitchen'
+  | 'KTC Wholesale'
+  | 'Spice Route Foods'
+  | 'Fresh Fields Produce'
+  | 'Dairy Direct UK'
+  | 'Local Cash & Carry';
 
 export const SUPPLIERS: PurchaseSource[] = [
   'Central Kitchen',
@@ -18,44 +22,23 @@ export const SUPPLIERS: PurchaseSource[] = [
 
 export interface CatalogueItem {
   sku: string;
+  itemId?: string;
   name: string;
   category: string;
   unit: string;
   unitCost: number;
 }
 
-export const CATEGORIES = ['Batters', 'Masalas', 'Chutneys', 'Gravies', 'Dairy', 'Vegetables', 'Grains', 'Dry Goods', 'Packaging'];
-
-export const CATALOGUE: CatalogueItem[] = [
-  { sku: 'MF-DB-001', name: 'Dosa Batter', category: 'Batters', unit: 'kg', unitCost: 1.0 },
-  { sku: 'MF-IB-001', name: 'Idly Batter', category: 'Batters', unit: 'kg', unitCost: 0.95 },
-  { sku: 'MF-VB-001', name: 'Vada Batter', category: 'Batters', unit: 'kg', unitCost: 1.1 },
-  { sku: 'MF-PM-001', name: 'Potato Masala', category: 'Masalas', unit: 'kg', unitCost: 1.2 },
-  { sku: 'MF-RC-001', name: 'Red Chutney', category: 'Chutneys', unit: 'kg', unitCost: 10.0 },
-  { sku: 'MF-WC-001', name: 'White Chutney', category: 'Chutneys', unit: 'kg', unitCost: 10.0 },
-  { sku: 'MF-SB-001', name: 'Sambar', category: 'Gravies', unit: 'L', unitCost: 5.0 },
-  { sku: 'MF-CB-001', name: 'Curry Base', category: 'Gravies', unit: 'kg', unitCost: 3.2 },
-  { sku: 'MF-PN-001', name: 'Paneer', category: 'Dairy', unit: 'kg', unitCost: 8.5 },
-  { sku: 'MF-GH-001', name: 'Ghee', category: 'Dairy', unit: 'kg', unitCost: 12.0 },
-  { sku: 'MF-MV-001', name: 'Mixed Vegetables', category: 'Vegetables', unit: 'kg', unitCost: 2.5 },
-  { sku: 'MF-CO-001', name: 'Coriander', category: 'Vegetables', unit: 'bunch', unitCost: 0.8 },
-  { sku: 'MF-ON-001', name: 'Onions', category: 'Vegetables', unit: 'kg', unitCost: 0.9 },
-  { sku: 'MF-CR-001', name: 'Cooked Rice', category: 'Grains', unit: 'kg', unitCost: 1.8 },
-  { sku: 'MF-BR-001', name: 'Basmati Rice', category: 'Grains', unit: 'kg', unitCost: 2.2 },
-  { sku: 'MF-TD-001', name: 'Toor Dal', category: 'Dry Goods', unit: 'kg', unitCost: 2.9 },
-  { sku: 'MF-SO-001', name: 'Sunflower Oil', category: 'Dry Goods', unit: 'L', unitCost: 1.7 },
-  { sku: 'MF-PK-001', name: 'Takeaway Containers', category: 'Packaging', unit: 'pack', unitCost: 6.5 },
-];
-
 export interface OrderLine {
   sku: string;
+  itemId?: string;
   name: string;
   category: string;
   unit: string;
   unitCost: number;
   orderedQty: number;
   receivedQty: number;
-  expiryDate: string; // ISO yyyy-mm-dd, filled on receipt
+  expiryDate: string;
 }
 
 export type OrderStatus = 'pending' | 'received';
@@ -87,7 +70,15 @@ export interface QuickPurchase {
   purchasedBy: string;
   payment: 'Cash' | 'Card';
   receiptName: string;
-  lines: { sku: string; name: string; unit: string; unitCost: number; qty: number; expiryDate: string }[];
+  lines: {
+    sku: string;
+    itemId?: string;
+    name: string;
+    unit: string;
+    unitCost: number;
+    qty: number;
+    expiryDate: string;
+  }[];
   total: number;
 }
 
@@ -113,40 +104,15 @@ export interface PurchaseState {
   receipts: StockReceipt[];
 }
 
-const STORAGE_KEY = 'madrasops-purchase-store-v1';
-const EVENT_NAME = 'madrasops-purchase-store-changed';
-
+const EVENT_NAME = 'madrasops-purchase-updated';
 const EMPTY: PurchaseState = { orders: [], quickPurchases: [], receipts: [] };
 
-function readState(): PurchaseState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return EMPTY;
-    const parsed = JSON.parse(raw) as PurchaseState;
-    return {
-      orders: parsed.orders ?? [],
-      quickPurchases: parsed.quickPurchases ?? [],
-      receipts: parsed.receipts ?? [],
-    };
-  } catch {
-    return EMPTY;
-  }
-}
+let sharedState: PurchaseState = EMPTY;
 
-function saveLocalCache(state: PurchaseState) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // storage unavailable
-  }
-}
-
-function writeState(state: PurchaseState) {
-  saveLocalCache(state);
-  try {
+function notifyPurchaseUpdate(next: PurchaseState) {
+  sharedState = next;
+  if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event(EVENT_NAME));
-  } catch {
-    // window unavailable
   }
 }
 
@@ -162,69 +128,40 @@ function dateCode(d: Date) {
 }
 
 export function usePurchaseStore() {
-  const [state, setState] = useState<PurchaseState>(EMPTY);
+  const [state, setState] = useState<PurchaseState>(sharedState);
   const [hydrated, setHydrated] = useState(false);
 
-  useEffect(() => {
-    const syncLocal = () => setState(readState());
-    syncLocal();
-    setHydrated(true);
-    window.addEventListener(EVENT_NAME, syncLocal);
-    window.addEventListener('storage', syncLocal);
-
-    const unsubOrders = onSnapshot(
-      query(collection(db, Collections.PURCHASE_ORDERS), orderBy('createdAt', 'desc')),
-      (snap) => {
-        const orders = snap.docs.map((d) => ({ ...(d.data() as PurchaseOrder), id: d.id }));
-        setState((prev) => {
-          const next = { ...prev, orders };
-          saveLocalCache(next);
-          return next;
-        });
-      },
-      (err) => {
-        console.warn('Firestore purchaseOrders listener fallback to local cache:', err.message);
-      }
-    );
-
-    const unsubQuick = onSnapshot(
-      query(collection(db, Collections.QUICK_PURCHASES), orderBy('createdAt', 'desc')),
-      (snap) => {
-        const quickPurchases = snap.docs.map((d) => ({ ...(d.data() as QuickPurchase), id: d.id }));
-        setState((prev) => {
-          const next = { ...prev, quickPurchases };
-          saveLocalCache(next);
-          return next;
-        });
-      },
-      (err) => {
-        console.warn('Firestore quickPurchases listener fallback to local cache:', err.message);
-      }
-    );
-
-    const unsubReceipts = onSnapshot(
-      query(collection(db, Collections.STOCK_RECEIPTS), orderBy('receivedAt', 'desc')),
-      (snap) => {
-        const receipts = snap.docs.map((d) => ({ ...(d.data() as StockReceipt), id: d.id }));
-        setState((prev) => {
-          const next = { ...prev, receipts };
-          saveLocalCache(next);
-          return next;
-        });
-      },
-      (err) => {
-        console.warn('Firestore stockReceipts listener fallback to local cache:', err.message);
-      }
-    );
-
-    return () => {
-      window.removeEventListener(EVENT_NAME, syncLocal);
-      window.removeEventListener('storage', syncLocal);
-      unsubOrders();
-      unsubQuick();
-      unsubReceipts();
-    };
+  const refresh = useCallback(async () => {
+    try {
+      const res = await fetch('/api/purchase', { cache: 'no-store' });
+      if (!res.ok) throw new Error('Failed to load purchases');
+      const json = (await res.json()) as Partial<PurchaseState>;
+      const next: PurchaseState = {
+        orders: json.orders ?? [],
+        quickPurchases: json.quickPurchases ?? [],
+        receipts: json.receipts ?? [],
+      };
+      notifyPurchaseUpdate(next);
+      setState(next);
+    } catch (err) {
+      console.error('[usePurchaseStore] load failed:', err);
+    } finally {
+      setHydrated(true);
+    }
   }, []);
+
+  useEffect(() => {
+    const sync = () => setState(sharedState);
+    if (typeof window !== 'undefined') {
+      window.addEventListener(EVENT_NAME, sync);
+    }
+    void refresh();
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener(EVENT_NAME, sync);
+      }
+    };
+  }, [refresh]);
 
   const createOrder = useCallback(
     (input: {
@@ -236,11 +173,12 @@ export function usePurchaseStore() {
       notes: string;
       createdBy: string;
       lines: { item: CatalogueItem; qty: number }[];
-    }): PurchaseOrder => {
-      const current = readState();
+    }) => {
       const now = new Date();
+      const poNumber = `PO-${dateCode(now)}-${String(sharedState.orders.length + 1).padStart(3, '0')}`;
       const lines: OrderLine[] = input.lines.map((l) => ({
         sku: l.item.sku,
+        itemId: l.item.itemId || l.item.sku,
         name: l.item.name,
         category: l.item.category,
         unit: l.item.unit,
@@ -249,9 +187,10 @@ export function usePurchaseStore() {
         receivedQty: l.qty,
         expiryDate: '',
       }));
+      const total = Number(lines.reduce((s, l) => s + l.orderedQty * l.unitCost, 0).toFixed(2));
       const order: PurchaseOrder = {
         id: uid('po'),
-        poNumber: `PO-${dateCode(now)}-${String(current.orders.length + 1).padStart(4, '0')}`,
+        poNumber,
         restaurant: input.restaurant,
         vendor: input.vendor,
         invoiceNo: input.invoiceNo,
@@ -262,49 +201,77 @@ export function usePurchaseStore() {
         createdAt: now.toISOString(),
         createdBy: input.createdBy,
         lines,
-        total: lines.reduce((s, l) => s + l.orderedQty * l.unitCost, 0),
+        total,
       };
-      writeState({ ...current, orders: [order, ...current.orders] });
-      void setDoc(doc(db, Collections.PURCHASE_ORDERS, order.id), order).catch((err) => {
-        console.warn('Failed to persist purchaseOrder to Firestore:', err);
+
+      notifyPurchaseUpdate({
+        ...sharedState,
+        orders: [order, ...sharedState.orders],
       });
+
+      void fetch('/api/purchase', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'po',
+          payload: { ...order, items: order.lines },
+        }),
+      })
+        .then(async (res) => {
+          if (!res.ok) throw new Error('Failed to save Purchase Order');
+          await refresh();
+        })
+        .catch((err) => {
+          toast.error(err instanceof Error ? err.message : 'Unable to persist Purchase Order');
+        });
+
       return order;
     },
-    []
+    [refresh]
   );
 
-  /** Marks the order received and posts every line to restaurant inventory. */
   const receiveOrder = useCallback(
     (
       orderId: string,
-      input: {
+      payload: {
         grnNumber: string;
         receivedBy: string;
         lines: { sku: string; receivedQty: number; expiryDate: string }[];
       }
     ) => {
-      const current = readState();
-      const order = current.orders.find((o) => o.id === orderId);
-      if (!order || order.status === 'received') return;
-      const nowIso = new Date().toISOString();
-      const lines: OrderLine[] = order.lines.map((l) => {
-        const m = input.lines.find((x) => x.sku === l.sku);
-        return m ? { ...l, receivedQty: m.receivedQty, expiryDate: m.expiryDate } : l;
+      const target = sharedState.orders.find((o) => o.id === orderId);
+      if (!target) return;
+
+      const now = new Date().toISOString();
+      const updatedLines: OrderLine[] = target.lines.map((l) => {
+        const match = payload.lines.find((p) => p.sku === l.sku);
+        return match
+          ? { ...l, receivedQty: match.receivedQty, expiryDate: match.expiryDate }
+          : l;
       });
-      const updated: PurchaseOrder = {
-        ...order,
-        lines,
-        status: 'received',
-        grnNumber: input.grnNumber,
-        receivedAt: nowIso,
-        receivedBy: input.receivedBy,
-        total: lines.reduce((s, l) => s + l.receivedQty * l.unitCost, 0),
-      };
-      const newReceipts: StockReceipt[] = lines
+      const updatedTotal = Number(
+        updatedLines.reduce((s, l) => s + l.receivedQty * l.unitCost, 0).toFixed(2)
+      );
+
+      const nextOrders: PurchaseOrder[] = sharedState.orders.map((o) =>
+        o.id === orderId
+          ? {
+              ...o,
+              status: 'received',
+              grnNumber: payload.grnNumber,
+              receivedAt: now,
+              receivedBy: payload.receivedBy,
+              lines: updatedLines,
+              total: updatedTotal,
+            }
+          : o
+      );
+
+      const newReceipts: StockReceipt[] = updatedLines
         .filter((l) => l.receivedQty > 0)
         .map((l) => ({
-          id: uid('rc'),
-          restaurant: order.restaurant,
+          id: uid('grn'),
+          restaurant: target.restaurant,
           sku: l.sku,
           name: l.name,
           category: l.category,
@@ -312,26 +279,40 @@ export function usePurchaseStore() {
           unitCost: l.unitCost,
           quantity: l.receivedQty,
           expiryDate: l.expiryDate,
-          grnNumber: input.grnNumber,
+          grnNumber: payload.grnNumber,
           sourceType: 'Purchase Order',
-          sourceRef: order.poNumber,
-          receivedAt: nowIso,
+          sourceRef: target.poNumber,
+          receivedAt: now,
         }));
-      writeState({
-        ...current,
-        orders: current.orders.map((o) => (o.id === orderId ? updated : o)),
-        receipts: [...newReceipts, ...current.receipts],
+
+      notifyPurchaseUpdate({
+        ...sharedState,
+        orders: nextOrders,
+        receipts: [...newReceipts, ...sharedState.receipts],
       });
-      const batch = writeBatch(db);
-      batch.set(doc(db, Collections.PURCHASE_ORDERS, orderId), updated, { merge: true });
-      newReceipts.forEach((receipt) => {
-        batch.set(doc(db, Collections.STOCK_RECEIPTS, receipt.id), receipt);
-      });
-      void batch.commit().catch((err) => {
-        console.warn('Failed to persist received order to Firestore:', err);
-      });
+
+      void fetch(`/api/purchase/${encodeURIComponent(orderId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          poNumber: target.poNumber,
+          vendor: target.vendor,
+          restaurant: target.restaurant,
+          grnNumber: payload.grnNumber,
+          receivedBy: payload.receivedBy,
+          lines: updatedLines,
+          total: updatedTotal,
+        }),
+      })
+        .then(async (res) => {
+          if (!res.ok) throw new Error('Failed to post GRN to Central Kitchen');
+          await refresh();
+        })
+        .catch((err) => {
+          toast.error(err instanceof Error ? err.message : 'Unable to save GRN receipt');
+        });
     },
-    []
+    [refresh]
   );
 
   const createQuickPurchase = useCallback(
@@ -341,19 +322,19 @@ export function usePurchaseStore() {
       payment: 'Cash' | 'Card';
       receiptName: string;
       lines: { item: CatalogueItem; qty: number; expiryDate: string }[];
-    }): QuickPurchase => {
-      const current = readState();
+    }) => {
       const now = new Date();
-      const year = now.getFullYear();
-      const invoiceNo = `PC-${year}-${String(current.quickPurchases.length + 1).padStart(4, '0')}`;
+      const invoiceNo = `QP-${dateCode(now)}-${String(sharedState.quickPurchases.length + 1).padStart(3, '0')}`;
       const lines = input.lines.map((l) => ({
         sku: l.item.sku,
+        itemId: l.item.itemId || l.item.sku,
         name: l.item.name,
         unit: l.item.unit,
         unitCost: l.item.unitCost,
         qty: l.qty,
         expiryDate: l.expiryDate,
       }));
+      const total = Number(lines.reduce((s, l) => s + l.qty * l.unitCost, 0).toFixed(2));
       const qp: QuickPurchase = {
         id: uid('qp'),
         invoiceNo,
@@ -363,11 +344,11 @@ export function usePurchaseStore() {
         payment: input.payment,
         receiptName: input.receiptName,
         lines,
-        total: lines.reduce((s, l) => s + l.qty * l.unitCost, 0),
+        total,
       };
-      const nowIso = now.toISOString();
+
       const newReceipts: StockReceipt[] = input.lines.map((l) => ({
-        id: uid('rc'),
+        id: uid('qrec'),
         restaurant: input.restaurant,
         sku: l.item.sku,
         name: l.item.name,
@@ -379,27 +360,34 @@ export function usePurchaseStore() {
         grnNumber: invoiceNo,
         sourceType: 'Quick Purchase',
         sourceRef: invoiceNo,
-        receivedAt: nowIso,
+        receivedAt: now.toISOString(),
       }));
-      writeState({
-        ...current,
-        quickPurchases: [qp, ...current.quickPurchases],
-        receipts: [...newReceipts, ...current.receipts],
+
+      notifyPurchaseUpdate({
+        ...sharedState,
+        quickPurchases: [qp, ...sharedState.quickPurchases],
+        receipts: [...newReceipts, ...sharedState.receipts],
       });
-      const batch = writeBatch(db);
-      batch.set(doc(db, Collections.QUICK_PURCHASES, qp.id), qp);
-      newReceipts.forEach((receipt) => {
-        batch.set(doc(db, Collections.STOCK_RECEIPTS, receipt.id), receipt);
-      });
-      void batch.commit().catch((err) => {
-        console.warn('Failed to persist quickPurchase to Firestore:', err);
-      });
+
+      void fetch('/api/purchase', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'quick', payload: qp }),
+      })
+        .then(async (res) => {
+          if (!res.ok) throw new Error('Failed to save Quick Purchase');
+          await refresh();
+        })
+        .catch((err) => {
+          toast.error(err instanceof Error ? err.message : 'Unable to persist Quick Purchase');
+        });
+
       return qp;
     },
-    []
+    [refresh]
   );
 
-  return { ...state, hydrated, createOrder, receiveOrder, createQuickPurchase };
+  return { ...state, hydrated, refresh, createOrder, receiveOrder, createQuickPurchase };
 }
 
 export function formatDateTime(iso: string) {

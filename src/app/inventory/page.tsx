@@ -15,6 +15,7 @@ import {
   Calculator,
   CheckCircle,
   Save,
+  Tags,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
@@ -76,6 +77,13 @@ export default function InventoryPage() {
     isActive: true,
   });
   const [savingAdd, setSavingAdd] = useState(false);
+
+  // Category Manager Modal
+  const [catOpen, setCatOpen] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [editingCatId, setEditingCatId] = useState<string | null>(null);
+  const [editingCatName, setEditingCatName] = useState('');
+  const [savingCat, setSavingCat] = useState(false);
 
   const inventoryData = data?.inventory ?? [];
   const storeCategories = data?.storeCategories ?? [];
@@ -258,6 +266,9 @@ export default function InventoryPage() {
         <div className="flex items-center gap-2">
           <button className="btn-secondary" style={{ padding: '8px 12px' }} onClick={() => void refresh()}>
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Sync Live Data
+          </button>
+          <button className="btn-secondary" style={{ padding: '8px 12px' }} onClick={() => setCatOpen(true)}>
+            <Tags size={14} /> Categories
           </button>
           <button className="btn-primary" style={{ padding: '8px 14px' }} onClick={() => setAddOpen(true)}>
             <Plus size={14} /> Add Product
@@ -839,6 +850,156 @@ export default function InventoryPage() {
                   <Plus size={14} /> {savingAdd ? 'Adding…' : 'Add Product'}
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Manage Categories Modal */}
+      {catOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: 'rgba(15, 23, 42, 0.5)' }}
+          onClick={() => setCatOpen(false)}
+        >
+          <div
+            className="card w-full max-w-lg max-h-[85vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h2 className="section-title">Manage Inventory Categories</h2>
+                <p style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>
+                  Synced with Central Kitchen `inventoryCategory` collection
+                </p>
+              </div>
+              <button type="button" className="btn-ghost" onClick={() => setCatOpen(false)}>
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="flex gap-2 mb-4">
+              <input
+                type="text"
+                className="input-field flex-1"
+                placeholder="New category name (e.g. Chutneys)"
+                value={newCategoryName}
+                onChange={(e) => setNewCategoryName(e.target.value)}
+              />
+              <button
+                type="button"
+                className="btn-primary shrink-0"
+                disabled={savingCat || !newCategoryName.trim()}
+                onClick={async () => {
+                  setSavingCat(true);
+                  try {
+                    const res = await fetch('/api/categories', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ category: newCategoryName.trim() }),
+                    });
+                    if (!res.ok) throw new Error('Failed to add category');
+                    setNewCategoryName('');
+                    await refresh();
+                    toast.success('Category created');
+                  } catch (e) {
+                    toast.error(e instanceof Error ? e.message : 'Failed');
+                  } finally {
+                    setSavingCat(false);
+                  }
+                }}
+              >
+                <Plus size={14} /> Add
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              {storeCategories.length === 0 ? (
+                <p style={{ fontSize: 12.5, color: 'var(--muted-foreground)' }}>No categories found.</p>
+              ) : (
+                storeCategories.map((cat) => (
+                  <div
+                    key={cat.id}
+                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg"
+                    style={{ border: '1px solid var(--border)', backgroundColor: '#F9FAFB' }}
+                  >
+                    {editingCatId === cat.id ? (
+                      <input
+                        type="text"
+                        className="input-field flex-1"
+                        value={editingCatName}
+                        onChange={(e) => setEditingCatName(e.target.value)}
+                      />
+                    ) : (
+                      <span className="font-medium text-sm">{cat.name}</span>
+                    )}
+                    <div className="flex items-center gap-1">
+                      {editingCatId === cat.id ? (
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          style={{ padding: '4px 10px', fontSize: 12 }}
+                          disabled={savingCat}
+                          onClick={async () => {
+                            setSavingCat(true);
+                            try {
+                              const res = await fetch(`/api/categories/${encodeURIComponent(cat.id)}`, {
+                                method: 'PATCH',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ category: editingCatName.trim() }),
+                              });
+                              if (!res.ok) throw new Error('Update failed');
+                              setEditingCatId(null);
+                              await refresh();
+                              toast.success('Category updated');
+                            } catch (e) {
+                              toast.error(e instanceof Error ? e.message : 'Failed');
+                            } finally {
+                              setSavingCat(false);
+                            }
+                          }}
+                        >
+                          Save
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn-ghost"
+                          style={{ padding: 6 }}
+                          onClick={() => {
+                            setEditingCatId(cat.id);
+                            setEditingCatName(cat.name);
+                          }}
+                        >
+                          <Edit3 size={14} />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        style={{ padding: 6 }}
+                        onClick={async () => {
+                          setSavingCat(true);
+                          try {
+                            const res = await fetch(`/api/categories/${encodeURIComponent(cat.id)}`, {
+                              method: 'DELETE',
+                            });
+                            if (!res.ok) throw new Error('Delete failed');
+                            await refresh();
+                            toast.success(`Category "${cat.name}" removed`);
+                          } catch (e) {
+                            toast.error(e instanceof Error ? e.message : 'Failed');
+                          } finally {
+                            setSavingCat(false);
+                          }
+                        }}
+                      >
+                        <Trash2 size={14} style={{ color: '#991B1B' }} />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>

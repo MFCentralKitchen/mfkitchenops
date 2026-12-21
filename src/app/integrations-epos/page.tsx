@@ -1,178 +1,118 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo } from 'react';
+import { Plug, RefreshCw, CheckCircle2, AlertTriangle, Activity, Store } from 'lucide-react';
 import AppLayout from '@/components/AppLayout';
-import { CheckCircle, AlertTriangle, XCircle, RefreshCw, Settings, Plus, Activity, Clock } from 'lucide-react';
+import { useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
+import { matchesScope, useAuth } from '@/contexts/AuthContext';
 
-interface Integration {
-  id: string;
-  name: string;
-  provider: string;
-  restaurant: string;
-  status: 'connected' | 'error' | 'pending' | 'disconnected';
-  lastEvent: string;
-  lastEventTime: string;
-  eventsToday: number;
-  failedEvents: number;
-  webhookUrl: string;
-  menuMapped: number;
-  menuTotal: number;
-}
+export default function IntegrationsEposPage() {
+  const { lockedRestaurant } = useAuth();
+  const { data, loading, refresh } = useHounslowTracking();
 
-const integrations: Integration[] = [
-  { id: 'INT-001', name: 'Hounslow EPOS', provider: 'EPOS Provider (Configure)', restaurant: 'Hounslow', status: 'pending', lastEvent: 'Awaiting configuration', lastEventTime: '—', eventsToday: 0, failedEvents: 0, webhookUrl: '/api/webhooks/epos/hounslow', menuMapped: 48, menuTotal: 107 },
-  { id: 'INT-002', name: 'Reading EPOS', provider: 'EPOS Provider (Configure)', restaurant: 'Reading', status: 'pending', lastEvent: 'Awaiting configuration', lastEventTime: '—', eventsToday: 0, failedEvents: 0, webhookUrl: '/api/webhooks/epos/reading', menuMapped: 32, menuTotal: 107 },
-  { id: 'INT-003', name: 'Dartford EPOS', provider: 'EPOS Provider (Configure)', restaurant: 'Dartford', status: 'disconnected', lastEvent: 'Not configured', lastEventTime: '—', eventsToday: 0, failedEvents: 0, webhookUrl: '/api/webhooks/epos/dartford', menuMapped: 0, menuTotal: 107 },
-  { id: 'INT-004', name: 'Leicester EPOS', provider: 'EPOS Provider (Configure)', restaurant: 'Leicester', status: 'disconnected', lastEvent: 'Not configured', lastEventTime: '—', eventsToday: 0, failedEvents: 0, webhookUrl: '/api/webhooks/epos/leicester', menuMapped: 0, menuTotal: 107 },
-];
+  const restaurants = useMemo(
+    () => (data?.restaurantComparison ?? []).filter((r) => matchesScope(lockedRestaurant, r.name)),
+    [data?.restaurantComparison, lockedRestaurant]
+  );
 
-const recentEvents = [
-  { id: 'EVT-001', type: 'order.completed', orderId: 'MF-HOU-10482', restaurant: 'Hounslow', menuItem: 'Masala Dosa', time: '2026-10-11 12:34', status: 'processed', stockDeducted: true },
-  { id: 'EVT-002', type: 'order.completed', orderId: 'MF-HOU-10483', restaurant: 'Hounslow', menuItem: 'Idly', time: '2026-10-11 12:41', status: 'processed', stockDeducted: true },
-  { id: 'EVT-003', type: 'order.completed', orderId: 'MF-HOU-10484', restaurant: 'Hounslow', menuItem: 'Ghee Masala Dosa', time: '2026-10-11 12:55', status: 'unmapped', stockDeducted: false },
-  { id: 'EVT-004', type: 'order.cancelled', orderId: 'MF-HOU-10480', restaurant: 'Hounslow', menuItem: 'Plain Dosa', time: '2026-10-11 12:20', status: 'reversed', stockDeducted: false },
-  { id: 'EVT-005', type: 'order.completed', orderId: 'MF-REA-10201', restaurant: 'Reading', menuItem: 'Paneer Butter Masala', time: '2026-10-11 13:02', status: 'processed', stockDeducted: true },
-];
-
-const statusConfig: Record<string, { icon: React.ReactNode; color: string; bg: string; label: string }> = {
-  connected: { icon: <CheckCircle size={14} />, color: '#166534', bg: '#DCFCE7', label: 'Connected' },
-  error: { icon: <XCircle size={14} />, color: '#991B1B', bg: '#FEE2E2', label: 'Error' },
-  pending: { icon: <Clock size={14} />, color: '#854D0E', bg: '#FEF9C3', label: 'Pending Setup' },
-  disconnected: { icon: <AlertTriangle size={14} />, color: '#6B7280', bg: '#F3F4F6', label: 'Not Configured' },
-};
-
-const eventStatusColors: Record<string, { bg: string; text: string }> = {
-  processed: { bg: '#DCFCE7', text: '#166534' },
-  unmapped: { bg: '#FEF9C3', text: '#854D0E' },
-  reversed: { bg: '#DBEAFE', text: '#1E40AF' },
-  failed: { bg: '#FEE2E2', text: '#991B1B' },
-};
-
-export default function IntegrationsEPOSPage() {
-  const [selectedIntegration, setSelectedIntegration] = useState<Integration | null>(null);
-  const [showConfig, setShowConfig] = useState(false);
+  const recentOrders = useMemo(() => (data?.orders ?? []).slice(0, 15), [data?.orders]);
 
   return (
     <AppLayout>
       <div className="flex items-start justify-between mb-6 flex-wrap gap-4">
         <div>
-          <h1 className="page-title">Integrations & EPOS</h1>
+          <h1 className="page-title flex items-center gap-2">
+            <Plug size={22} style={{ color: 'var(--primary)' }} /> Integrations &amp; EPOS Feed
+          </h1>
           <p style={{ fontSize: 13.5, color: 'var(--muted-foreground)', marginTop: 4 }}>
-            Configure EPOS connections, webhook endpoints and menu mappings
+            Live connection status with Central Kitchen Firestore REST pipeline &amp; store order webhooks.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <button className="btn-secondary" style={{ padding: '8px 12px' }}><RefreshCw size={14} /> Refresh</button>
-          <button className="btn-primary" style={{ padding: '8px 12px' }} onClick={() => setShowConfig(true)}><Plus size={14} /> Add Integration</button>
-        </div>
+        <button type="button" className="btn-secondary" onClick={() => void refresh()}>
+          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Sync Live Data
+        </button>
       </div>
 
-      {/* Notice Banner */}
-      <div className="mb-6 p-4 rounded-lg" style={{ background: '#FEF9C3', border: '1px solid #FDE68A' }}>
-        <div className="flex items-start gap-3">
-          <AlertTriangle size={16} style={{ color: '#92400E', marginTop: 1, flexShrink: 0 }} />
-          <div>
-            <p style={{ fontSize: 13, fontWeight: 600, color: '#92400E' }}>EPOS Integration Pending Configuration</p>
-            <p style={{ fontSize: 12, color: '#78350F', marginTop: 3 }}>
-              This module is ready to connect to your EPOS provider. Configure your provider credentials, webhook endpoint, and menu item mappings below. The system will not deduct stock from unmapped menu items.
-            </p>
+      {/* Core Pipeline Status */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+        <div className="card">
+          <div className="flex items-center justify-between mb-2">
+            <span className="font-semibold">Central Kitchen Cloud Feed</span>
+            <span className="badge badge-success inline-flex items-center gap-1">
+              <CheckCircle2 size={11} /> Connected
+            </span>
           </div>
+          <p style={{ fontSize: 12.5, color: 'var(--muted-foreground)' }}>
+            Synced {data?.batches.length ?? 0} batches, {data?.inventory.length ?? 0} SKUs, {data?.recipes.length ?? 0} recipes.
+          </p>
+          <p style={{ fontSize: 11, color: 'var(--muted-foreground)', marginTop: 8, fontFamily: 'monospace' }}>
+            Last sync: {data?.fetchedAt ? data.fetchedAt.replace('T', ' ').slice(0, 19) : '—'}
+          </p>
+        </div>
+
+        <div className="card">
+          <div className="flex items-center justify-between mb-2">
+            <span className="font-semibold">Connected Storefronts</span>
+            <span className="badge badge-info inline-flex items-center gap-1">
+              <Store size={11} /> {restaurants.length} Active
+            </span>
+          </div>
+          <p style={{ fontSize: 12.5, color: 'var(--muted-foreground)' }}>
+            Live restaurant ordering &amp; batch allocation streams across Madras Flavours outlets.
+          </p>
+          <p style={{ fontSize: 11, color: 'var(--muted-foreground)', marginTop: 8 }}>
+            {data?.summary.trackedLineItemsCount ?? 0} batch-tracked order lines
+          </p>
+        </div>
+
+        <div className="card">
+          <div className="flex items-center justify-between mb-2">
+            <span className="font-semibold">Allocation Health</span>
+            {(data?.summary.deficitLineItemsCount ?? 0) > 0 ? (
+              <span className="badge badge-warning inline-flex items-center gap-1">
+                <AlertTriangle size={11} /> {data?.summary.deficitLineItemsCount} Deficits
+              </span>
+            ) : (
+              <span className="badge badge-success">100% Matched</span>
+            )}
+          </div>
+          <p style={{ fontSize: 12.5, color: 'var(--muted-foreground)' }}>
+            Monitors order lines lacking matching production or GRN batches in real time.
+          </p>
         </div>
       </div>
 
-      {/* Integration Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
-        {integrations.map((integration) => {
-          const sc = statusConfig[integration.status];
-          return (
-            <div key={integration.id} className="card">
-              <div className="flex items-start justify-between mb-4">
-                <div>
-                  <h3 style={{ fontSize: 15, fontWeight: 700 }}>{integration.name}</h3>
-                  <div style={{ fontSize: 12, color: 'var(--muted-foreground)', marginTop: 2 }}>{integration.provider}</div>
-                </div>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 10px', borderRadius: 5, fontSize: 11, fontWeight: 600, background: sc.bg, color: sc.color }}>
-                  {sc.icon} {sc.label}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-3 gap-3 mb-4">
-                <div className="p-2 rounded" style={{ background: 'var(--background)' }}>
-                  <div style={{ fontSize: 10, color: 'var(--muted-foreground)' }}>Events Today</div>
-                  <div style={{ fontSize: 16, fontWeight: 700 }}>{integration.eventsToday}</div>
-                </div>
-                <div className="p-2 rounded" style={{ background: 'var(--background)' }}>
-                  <div style={{ fontSize: 10, color: 'var(--muted-foreground)' }}>Failed</div>
-                  <div style={{ fontSize: 16, fontWeight: 700, color: integration.failedEvents > 0 ? '#991B1B' : 'var(--foreground)' }}>{integration.failedEvents}</div>
-                </div>
-                <div className="p-2 rounded" style={{ background: 'var(--background)' }}>
-                  <div style={{ fontSize: 10, color: 'var(--muted-foreground)' }}>Menu Mapped</div>
-                  <div style={{ fontSize: 16, fontWeight: 700, color: integration.menuMapped < integration.menuTotal ? '#92400E' : '#166534' }}>
-                    {integration.menuMapped}/{integration.menuTotal}
-                  </div>
-                </div>
-              </div>
-
-              <div className="mb-3">
-                <div style={{ fontSize: 11, color: 'var(--muted-foreground)', marginBottom: 4 }}>Webhook Endpoint</div>
-                <div style={{ fontSize: 11, fontFamily: 'monospace', padding: '6px 10px', borderRadius: 5, background: 'var(--background)', color: 'var(--muted-foreground)' }}>
-                  {integration.webhookUrl}
-                </div>
-              </div>
-
-              <div style={{ fontSize: 11, color: 'var(--muted-foreground)', marginBottom: 12 }}>
-                Last event: {integration.lastEvent} · {integration.lastEventTime}
-              </div>
-
-              <div className="flex gap-2">
-                <button className="btn-primary flex-1" style={{ padding: '7px', fontSize: 12 }} onClick={() => setSelectedIntegration(integration)}>
-                  <Settings size={12} /> Configure
-                </button>
-                <button className="btn-secondary flex-1" style={{ padding: '7px', fontSize: 12 }}>
-                  Menu Mapping
-                </button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Recent Events */}
-      <div className="card p-0 overflow-hidden">
-        <div className="px-4 py-3 border-b flex items-center gap-2" style={{ borderColor: 'var(--border)' }}>
-          <Activity size={15} style={{ color: 'var(--muted-foreground)' }} />
-          <h3 style={{ fontSize: 14, fontWeight: 600 }}>Recent Webhook Events</h3>
+      {/* Store Feeds */}
+      <div className="card p-0 overflow-hidden mb-6">
+        <div className="px-5 py-4 border-b" style={{ borderColor: 'var(--border)' }}>
+          <h2 className="section-title">Outlet Order Streams</h2>
         </div>
         <div className="overflow-x-auto">
           <table className="data-table">
             <thead>
               <tr>
-                <th>Event ID</th>
-                <th>Type</th>
-                <th>Order</th>
-                <th>Location</th>
-                <th>Menu Item</th>
-                <th>Time</th>
+                <th>Restaurant</th>
                 <th>Status</th>
-                <th>Stock Deducted</th>
+                <th className="text-right">Synced Orders</th>
+                <th className="text-right">Sales Volume</th>
+                <th className="text-right">Tracked Lines</th>
+                <th className="text-right">Deficits</th>
               </tr>
             </thead>
             <tbody>
-              {recentEvents.map((event) => (
-                <tr key={event.id}>
-                  <td><span className="font-mono text-xs" style={{ color: 'var(--muted-foreground)' }}>{event.id}</span></td>
-                  <td><span style={{ fontSize: 11, fontFamily: 'monospace', color: '#6366F1' }}>{event.type}</span></td>
-                  <td><span className="font-mono" style={{ fontSize: 11 }}>{event.orderId}</span></td>
-                  <td style={{ fontSize: 12 }}>{event.restaurant}</td>
-                  <td style={{ fontSize: 12 }}>{event.menuItem}</td>
-                  <td style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>{event.time}</td>
-                  <td>
-                    <span style={{ display: 'inline-block', padding: '2px 8px', borderRadius: 4, fontSize: 11, fontWeight: 600, background: eventStatusColors[event.status]?.bg || '#F3F4F6', color: eventStatusColors[event.status]?.text || '#6B7280', textTransform: 'capitalize' }}>
-                      {event.status}
-                    </span>
-                  </td>
-                  <td style={{ fontSize: 12, color: event.stockDeducted ? '#166534' : '#991B1B', fontWeight: 600 }}>
-                    {event.stockDeducted ? '✓ Yes' : '✗ No'}
+              {restaurants.map((r) => (
+                <tr key={r.id}>
+                  <td className="font-semibold">{r.name}</td>
+                  <td><span className="badge badge-success">Live Feed</span></td>
+                  <td className="text-right tabular-nums">{r.ordersCount}</td>
+                  <td className="text-right tabular-nums font-semibold">£{r.totalSales.toFixed(2)}</td>
+                  <td className="text-right tabular-nums">{r.trackedLines}</td>
+                  <td className="text-right">
+                    {r.deficitLines > 0 ? (
+                      <span className="badge badge-danger">{r.deficitLines}</span>
+                    ) : (
+                      <span className="badge badge-success">0</span>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -181,49 +121,45 @@ export default function IntegrationsEPOSPage() {
         </div>
       </div>
 
-      {/* Config Modal */}
-      {(selectedIntegration || showConfig) && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.5)' }} onClick={() => { setSelectedIntegration(null); setShowConfig(false); }}>
-          <div className="rounded-xl shadow-2xl p-6" style={{ width: 520, background: 'var(--card)' }} onClick={(e) => e.stopPropagation()}>
-            <h2 style={{ fontSize: 17, fontWeight: 700, marginBottom: 4 }}>
-              {selectedIntegration ? `Configure: ${selectedIntegration.name}` : 'Add New Integration'}
-            </h2>
-            <p style={{ fontSize: 12, color: 'var(--muted-foreground)', marginBottom: 20 }}>
-              Enter your EPOS provider credentials. Credentials are stored securely and never exposed in the frontend.
-            </p>
-            <div className="space-y-4">
-              <div>
-                <label className="label-text block mb-1">EPOS Provider Name</label>
-                <input className="input-field w-full" placeholder="e.g. Lightspeed, Square, Clover..." defaultValue={selectedIntegration?.provider !== 'EPOS Provider (Configure)' ? selectedIntegration?.provider : ''} />
-              </div>
-              <div>
-                <label className="label-text block mb-1">Restaurant Location</label>
-                <select className="input-field w-full">
-                  {['Hounslow', 'Reading', 'Dartford', 'Leicester'].map(r => <option key={r} selected={selectedIntegration?.restaurant === r}>{r}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="label-text block mb-1">API Key / Token</label>
-                <input className="input-field w-full" type="password" placeholder="Enter your EPOS API key..." />
-              </div>
-              <div>
-                <label className="label-text block mb-1">Webhook Secret</label>
-                <input className="input-field w-full" type="password" placeholder="Enter webhook signing secret..." />
-              </div>
-              <div>
-                <label className="label-text block mb-1">Webhook Endpoint (auto-generated)</label>
-                <div style={{ fontSize: 12, fontFamily: 'monospace', padding: '8px 12px', borderRadius: 6, background: 'var(--background)', color: 'var(--muted-foreground)' }}>
-                  {selectedIntegration?.webhookUrl || '/api/webhooks/epos/new-location'}
-                </div>
-              </div>
-            </div>
-            <div className="flex gap-3 mt-6">
-              <button className="btn-primary flex-1" onClick={() => { setSelectedIntegration(null); setShowConfig(false); }}>Save Configuration</button>
-              <button className="btn-secondary flex-1" onClick={() => { setSelectedIntegration(null); setShowConfig(false); }}>Cancel</button>
-            </div>
-          </div>
+      {/* Recent Webhook / Sync Activity */}
+      <div className="card p-0 overflow-hidden">
+        <div className="px-5 py-4 border-b flex items-center gap-2" style={{ borderColor: 'var(--border)' }}>
+          <Activity size={16} style={{ color: 'var(--primary)' }} />
+          <h2 className="section-title">Recent Store Order Sync Events</h2>
         </div>
-      )}
+        <div className="overflow-x-auto">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Timestamp</th>
+                <th>Restaurant</th>
+                <th>Invoice / Order ID</th>
+                <th>Status</th>
+                <th className="text-right">Items</th>
+                <th className="text-right">Total</th>
+                <th>Batches</th>
+              </tr>
+            </thead>
+            <tbody>
+              {recentOrders.map((o) => (
+                <tr key={o.id}>
+                  <td style={{ fontSize: 12, fontFamily: 'monospace' }}>{o.createdAt.replace('T', ' ').slice(0, 16)}</td>
+                  <td className="font-medium">{o.restaurantName}</td>
+                  <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{o.id}</td>
+                  <td>
+                    <span className={`badge ${o.hasDeficit ? 'badge-danger' : 'badge-success'}`}>
+                      {o.orderStatus}
+                    </span>
+                  </td>
+                  <td className="text-right">{o.items.length}</td>
+                  <td className="text-right font-semibold tabular-nums">£{o.totalPrice.toFixed(2)}</td>
+                  <td style={{ fontSize: 11.5 }}>{o.batchCodes.slice(0, 3).join(', ') || 'Pending'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </AppLayout>
   );
 }

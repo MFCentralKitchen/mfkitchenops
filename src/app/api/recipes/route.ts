@@ -1,0 +1,101 @@
+import { NextRequest, NextResponse } from 'next/server';
+import {
+  CK_FIRESTORE_BASE,
+  encodeFirestoreValue,
+  FirestoreValue,
+  invalidateTrackingCache,
+} from '@/lib/tracking/centralKitchenClient';
+import { recordAuditLog } from '@/lib/tracking/auditLogger';
+import { SESSION_COOKIE_NAME, verifySessionToken } from '@/lib/auth/sessionCookie';
+
+export async function POST(request: NextRequest) {
+  const session = verifySessionToken(request.cookies.get(SESSION_COOKIE_NAME)?.value);
+  if (!session) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+  try {
+    const body = (await request.json()) as {
+      name?: string;
+      recipeCode?: string;
+      category?: string;
+      yieldQty?: number;
+      yieldUnit?: string;
+      sellingPrice?: number;
+      isActive?: boolean;
+      ingredients?: {
+        itemId: string;
+        itemName: string;
+        quantityBase: number;
+        baseUnitType: string;
+      }[];
+    };
+
+    const name = String(body.name ?? '').trim();
+    if (!name) {
+      return NextResponse.json({ error: 'Recipe name is required' }, { status: 400 });
+    }
+
+    const now = new Date().toISOString();
+    const recipePayload = {
+      name,
+      recipeCode: String(body.recipeCode ?? 'REC').trim().toUpperCase(),
+      category: String(body.category ?? 'Central Kitchen').trim(),
+      yieldQty: Number(body.yieldQty) || 1,
+      yieldUnit: String(body.yieldUnit ?? 'kg'),
+      isActive: body.isActive !== false,
+      ingredients: (body.ingredients ?? []).map((i) => ({
+        itemId: i.itemId,
+        itemName: i.itemName,
+        quantityBase: Number(i.quantityBase) || 0,
+        baseUnitType: i.baseUnitType || 'kg',
+      })),
+      packingTypes: [
+        {
+          id: 'default',
+          name,
+          totalBaseMultiplier: (Number(body.yieldQty) || 1) * 1000,
+        },
+      ],
+      sellingPrice: Number(body.sellingPrice) || 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const fields: Record<string, FirestoreValue> = {};
+    for (const [k, v] of Object.entries(recipePayload)) {
+      fields[k] = encodeFirestoreValue(v);
+    }
+
+    const res = await fetch(`${CK_FIRESTORE_BASE}/ck_recipes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      return NextResponse.json({ error: `Failed to save recipe (${res.status}): ${errText}` }, { status: res.status });
+    }
+
+    const created = (await res.json()) as { name?: string };
+    const id = created.name?.split('/').pop() ?? '';
+
+    invalidateTrackingCache();
+    void recordAuditLog({
+      user: session.name,
+      userRole: session.role,
+      action: 'RECIPE_CREATED',
+      module: 'Recipe Costing',
+      entity: 'Recipe',
+      entityId: id || recipePayload.recipeCode,
+      details: `Created recipe "${name}" (${recipePayload.recipeCode}) · Yield ${recipePayload.yieldQty} ${recipePayload.yieldUnit}`,
+      restaurant: session.restaurant ?? 'Central Kitchen',
+    });
+
+    return NextResponse.json({ ok: true, id });
+  } catch (err) {
+    console.error('Error creating recipe:', err);
+    return NextResponse.json({ error: 'Failed to create recipe' }, { status: 500 });
+  }
+}
