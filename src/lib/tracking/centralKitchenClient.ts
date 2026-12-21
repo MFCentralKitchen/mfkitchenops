@@ -1,6 +1,8 @@
 import {
   BatchType,
   CKInventoryOption,
+  EposUnmappedItem,
+  EposMenuMappingRow,
   HounslowActivityEvent,
   HounslowAlert,
   HounslowBatchAllocation,
@@ -829,10 +831,24 @@ export async function getTrackingSnapshot(
     }
   }
 
-  // Fetch MadrasOps-isolated stock usage logs & fold all accepted App Orders into FIFO lot pools
-  const rawOpsUsageDocs = await fetchCollection('ops_stock_usage', 400).catch(
-    () => [] as Record<string, unknown>[]
-  );
+  // Fetch MadrasOps-isolated stock usage logs & EPOS mapping data in parallel
+  const [
+    rawOpsUsageDocs,
+    opsEposUnmappedDocs,
+    extEposUnmappedDocs,
+    opsEposMappingDocs,
+    extEposMappingDocs,
+    opsEposEventDocs,
+    extEposEventDocs,
+  ] = await Promise.all([
+    fetchCollection('ops_stock_usage', 400).catch(() => [] as Record<string, unknown>[]),
+    fetchCollection('ops_epos_unmapped', 300).catch(() => [] as Record<string, unknown>[]),
+    fetchCollection('epos_unmapped_items', 300).catch(() => [] as Record<string, unknown>[]),
+    fetchCollection('ops_epos_mappings', 300).catch(() => [] as Record<string, unknown>[]),
+    fetchCollection('epos_item_mappings', 300).catch(() => [] as Record<string, unknown>[]),
+    fetchCollection('ops_epos_events', 300).catch(() => [] as Record<string, unknown>[]),
+    fetchCollection('epos_events', 300).catch(() => [] as Record<string, unknown>[]),
+  ]);
   const scopedOpsUsage = rawOpsUsageDocs.filter((u) => {
     const day = (str(u.date) || str(u.createdAt)).slice(0, 10);
     if (day < cutoffDate) return false;
@@ -1980,6 +1996,74 @@ export async function getTrackingSnapshot(
         vendor: str(c.vendor) || undefined,
       }))
       .sort((a, b) => a.name.localeCompare(b.name)),
+    eposUnmappedItems: [
+      ...opsEposUnmappedDocs.map(
+        (d): Record<string, unknown> & { _col: 'ops_epos_unmapped' | 'epos_unmapped_items' } => ({
+          ...d,
+          _col: 'ops_epos_unmapped',
+        })
+      ),
+      ...extEposUnmappedDocs.map(
+        (d): Record<string, unknown> & { _col: 'ops_epos_unmapped' | 'epos_unmapped_items' } => ({
+          ...d,
+          _col: 'epos_unmapped_items',
+        })
+      ),
+    ]
+      .filter((d) => {
+        const rid = str(d.restaurantId || d.restaurant_id);
+        const rname = str(d.restaurantName || d.restaurant_name);
+        if (!isAll && rid !== scopeKey && !matchesSelectedScopeName(rname)) return false;
+        const day = (str(d.lastSeenAt || d.last_seen_at || d.createdAt || d.created_at)).slice(0, 10);
+        return !day || day >= cutoffDate;
+      })
+      .map((d): EposUnmappedItem => ({
+        id: str(d.id),
+        restaurantId: str(d.restaurantId || d.restaurant_id),
+        restaurantName: str(d.restaurantName || d.restaurant_name, 'Restaurant'),
+        eposItemId: str(d.eposItemId || d.epos_item_id || d.id),
+        eposItemName: str(d.eposItemName || d.epos_item_name, 'Unknown EPOS Item'),
+        portion: str(d.portion, 'UNIT'),
+        occurrenceCount: num(d.occurrenceCount ?? d.occurrence_count, 1),
+        lastSeenAt: str(d.lastSeenAt || d.last_seen_at || d.createdAt || d.created_at),
+        sourceCollection: d._col,
+      }))
+      .sort((a, b) => b.occurrenceCount - a.occurrenceCount),
+    eposMappings: [...opsEposMappingDocs, ...extEposMappingDocs]
+      .filter((d) => {
+        const rid = str(d.restaurantId || d.restaurant_id);
+        const rname = str(d.restaurantName || d.restaurant_name);
+        return isAll || rid === scopeKey || matchesSelectedScopeName(rname);
+      })
+      .map((d): EposMenuMappingRow => ({
+        id: str(d.id),
+        restaurantId: str(d.restaurantId || d.restaurant_id),
+        restaurantName: str(d.restaurantName || d.restaurant_name, 'Restaurant'),
+        eposItemId: str(d.eposItemId || d.epos_item_id),
+        eposItemName: str(d.eposItemName || d.epos_item_name),
+        portion: str(d.portion, 'UNIT'),
+        recipeId: str(d.recipeId || d.mapped_menu_item_id),
+        recipeName: str(d.recipeName || d.mapped_menu_item_name),
+        recipeCode: str(d.recipeCode, 'REC'),
+        qtyPerOrder: num(d.qtyPerOrder ?? d.qty_per_order, 1) || 1,
+        unit: str(d.unit || d.mapped_portion_name, 'kg'),
+        isActive: d.isActive !== false && d.is_active !== false,
+        updatedAt: str(d.updatedAt || d.updated_at || d.createdAt || d.created_at),
+      }))
+      .sort((a, b) => a.eposItemName.localeCompare(b.eposItemName)),
+    eposStats: (() => {
+      const evs = [...opsEposEventDocs, ...extEposEventDocs].filter((d) => {
+        const rid = str(d.restaurantId || d.restaurant_id);
+        const rname = str(d.restaurantName || d.restaurant_name);
+        if (!isAll && rid && rid !== scopeKey && !matchesSelectedScopeName(rname)) return false;
+        const day = str(d.createdAt || d.created_at).slice(0, 10);
+        return !day || day >= cutoffDate;
+      });
+      const processedEvents = evs.filter(
+        (d) => Boolean(d.processed) || str(d.status).toLowerCase() === 'processed'
+      ).length;
+      return { totalEvents: evs.length, processedEvents };
+    })(),
     fetchedAt: new Date().toISOString(),
     summary: {
       restaurantId: scopeKey,

@@ -379,6 +379,34 @@ export interface HounslowOrderTrendPoint {
   foodCostPct: number;
 }
 
+export interface EposUnmappedItem {
+  id: string;
+  restaurantId: string;
+  restaurantName: string;
+  eposItemId: string;
+  eposItemName: string;
+  portion: string;
+  occurrenceCount: number;
+  lastSeenAt: string;
+  sourceCollection?: 'ops_epos_unmapped' | 'epos_unmapped_items';
+}
+
+export interface EposMenuMappingRow {
+  id: string;
+  restaurantId: string;
+  restaurantName: string;
+  eposItemId: string;
+  eposItemName: string;
+  portion: string;
+  recipeId: string;
+  recipeName: string;
+  recipeCode: string;
+  qtyPerOrder: number;
+  unit: string;
+  isActive: boolean;
+  updatedAt: string;
+}
+
 export interface HounslowTrackingSnapshot {
   restaurant: {
     id: string;
@@ -392,6 +420,9 @@ export interface HounslowTrackingSnapshot {
   menuCatalog: MenuMappingRow[];
   storeCategories: { id: string; name: string }[];
   opsCategories?: { id: string; name: string; vendor?: string }[];
+  eposUnmappedItems?: EposUnmappedItem[];
+  eposMappings?: EposMenuMappingRow[];
+  eposStats?: { totalEvents: number; processedEvents: number };
   fetchedAt: string;
   summary: HounslowTrackingSummary;
   orders: HounslowOrder[];
