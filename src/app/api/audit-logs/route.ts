@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { fetchCollection, getTrackingSnapshot } from '@/lib/tracking/centralKitchenClient';
+import { fetchCollection, getTrackingSnapshot, getTwoDayCutoffDate } from '@/lib/tracking/centralKitchenClient';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -87,9 +87,10 @@ export async function GET(request: NextRequest) {
       restaurant: w.restaurantName,
     }));
 
-    const combined = [...explicit, ...orderLogs, ...batchLogs, ...wasteLogs].sort((a, b) =>
-      b.timestamp.localeCompare(a.timestamp)
-    );
+    const cutoff = getTwoDayCutoffDate();
+    const combined = [...explicit, ...orderLogs, ...batchLogs, ...wasteLogs]
+      .filter((row) => (row.timestamp || '').slice(0, 10) >= cutoff)
+      .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
 
     return NextResponse.json({ logs: combined });
   } catch (err) {

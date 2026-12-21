@@ -4,6 +4,7 @@ import {
   encodeFirestoreValue,
   fetchCollection,
   FirestoreValue,
+  getTwoDayCutoffDate,
   invalidateTrackingCache,
   runQuery,
 } from '@/lib/tracking/centralKitchenClient';
@@ -95,7 +96,12 @@ export async function GET() {
       receivedAt: String(si.createdAt ?? si.deliveryDate ?? ''),
     }));
 
-    return NextResponse.json({ orders, quickPurchases, receipts });
+    const cutoff = getTwoDayCutoffDate();
+    return NextResponse.json({
+      orders: orders.filter((o) => (o.createdAt || o.invoiceDate || '').slice(0, 10) >= cutoff),
+      quickPurchases: quickPurchases.filter((q) => (q.createdAt || '').slice(0, 10) >= cutoff),
+      receipts: receipts.filter((r) => (r.receivedAt || '').slice(0, 10) >= cutoff),
+    });
   } catch (err) {
     console.error('Error loading purchases:', err);
     return NextResponse.json({ error: 'Failed to load purchases' }, { status: 500 });

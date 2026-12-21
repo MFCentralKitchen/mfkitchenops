@@ -147,6 +147,12 @@ function shortDate(iso?: string): string {
   return d.toISOString().slice(0, 10);
 }
 
+export function getTwoDayCutoffDate(): string {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() - 2);
+  return d.toISOString().slice(0, 10);
+}
+
 interface SharedCatalog {
   userDocs: Record<string, unknown>[];
   batchDocs: Record<string, unknown>[];
@@ -456,8 +462,15 @@ export async function getTrackingSnapshot(
     recipeById.set(str(r.id), r);
   }
 
-  // 1. Parse Orders (invoices)
-  const orders: HounslowOrder[] = invoiceDocs.map((inv) => {
+  const cutoffDate = getTwoDayCutoffDate();
+
+  // 1. Parse Orders (invoices) — MadrasOps keeps only last 2 days of orders without modifying shared Firestore
+  const recentInvoiceDocs = invoiceDocs.filter((inv) => {
+    const day = str(inv.createdAt).slice(0, 10);
+    return day >= cutoffDate;
+  });
+
+  const orders: HounslowOrder[] = recentInvoiceDocs.map((inv) => {
     const rawItems = Array.isArray(inv.items) ? (inv.items as Record<string, unknown>[]) : [];
     const orderBatchSet = new Set<string>();
     let hasDeficit = false;
@@ -631,8 +644,12 @@ export async function getTrackingSnapshot(
     }
   }
 
-  // 3. Parse Wastage & link to batch codes
+  // 3. Parse Wastage & link to batch codes (last 2 days only in MadrasOps)
   const wastage: HounslowWastageRow[] = wastageDocs
+    .filter((w) => {
+      const day = (str(w.date) || str(w.createdAt)).slice(0, 10);
+      return day >= cutoffDate;
+    })
     .map((w) => {
       const uId = str(w.userId);
       const rName = restaurantById.get(uId)?.name ?? 'Restaurant';
@@ -926,12 +943,14 @@ export async function getTrackingSnapshot(
     };
   });
 
-  const batches: UnifiedBatchRecord[] = [...productionRecords, ...rawGrnRecords].sort((a, b) => {
-    const aLinked = a.hounslowOrders.length > 0 ? 1 : 0;
-    const bLinked = b.hounslowOrders.length > 0 ? 1 : 0;
-    if (aLinked !== bLinked) return bLinked - aLinked;
-    return b.date.localeCompare(a.date);
-  });
+  const batches: UnifiedBatchRecord[] = [...productionRecords, ...rawGrnRecords]
+    .filter((b) => b.date >= cutoffDate || b.hounslowOrders.length > 0)
+    .sort((a, b) => {
+      const aLinked = a.hounslowOrders.length > 0 ? 1 : 0;
+      const bLinked = b.hounslowOrders.length > 0 ? 1 : 0;
+      if (aLinked !== bLinked) return bLinked - aLinked;
+      return b.date.localeCompare(a.date);
+    });
 
   // 5. Inventory (Scoped strictly to Accepted/Ordered App Orders & Restaurant Manual Entries — no MFCPU dump)
   const wastageQtyByKey = new Map<string, number>();
@@ -1361,8 +1380,10 @@ export async function getTrackingSnapshot(
     }
   }
 
-  // 8. Dispatches
-  const dispatches: HounslowDispatchRow[] = dispatchDocs.map((d) => {
+  // 8. Dispatches (last 2 days only in MadrasOps)
+  const dispatches: HounslowDispatchRow[] = dispatchDocs
+    .filter((d) => str(d.createdAt).slice(0, 10) >= cutoffDate)
+    .map((d) => {
     const dest = d.destination as Record<string, unknown> | undefined;
     const rawItems = Array.isArray(d.items) ? (d.items as Record<string, unknown>[]) : [];
     return {
