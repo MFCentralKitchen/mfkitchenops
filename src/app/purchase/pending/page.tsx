@@ -24,6 +24,21 @@ export default function PendingOrdersPage() {
   const [receiving, setReceiving] = useState<PurchaseOrder | null>(null);
   const [viewingVendorOrder, setViewingVendorOrder] = useState<PurchaseOrder | null>(null);
 
+  const getOrderVendor = (o: HounslowOrder): string => {
+    const vendors = new Set<string>();
+    for (const line of o.items) {
+      const menuMatch = (data?.menuCatalog ?? []).find(
+        (m) =>
+          (line.ckMappedItemId && m.ckMappedItemId === line.ckMappedItemId) ||
+          m.title.trim().toLowerCase() === line.title.trim().toLowerCase()
+      );
+      const v = (menuMatch?.vendor || line.brand || '').trim();
+      if (v) vendors.add(v);
+    }
+    if (vendors.size > 0) return Array.from(vendors).join(', ');
+    return o.id.startsWith('MFCPU-') ? 'Madras Flavours Central Kitchen' : 'Madras Flavours';
+  };
+
   const pendingAppOrders = useMemo(() => {
     const q = search.trim().toLowerCase();
     return (data?.orders ?? [])
@@ -33,11 +48,13 @@ export default function PendingOrdersPage() {
         return (
           o.id.toLowerCase().includes(q) ||
           o.restaurantName.toLowerCase().includes(q) ||
+          getOrderVendor(o).toLowerCase().includes(q) ||
           o.batchCodes.some((c) => c.toLowerCase().includes(q)) ||
           o.items.some((it) => it.title.toLowerCase().includes(q))
         );
       });
-  }, [data?.orders, search]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data?.orders, data?.menuCatalog, search]);
 
   const pendingVendorPos = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -125,7 +142,7 @@ export default function PendingOrdersPage() {
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--muted-foreground)' }} />
           <input
             className="input-field pl-9"
-            placeholder="Search order ID, restaurant, item, or batch code..."
+            placeholder="Search order ID, restaurant, vendor, item, or batch code..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -148,6 +165,7 @@ export default function PendingOrdersPage() {
               <tr>
                 <th>Order / Invoice ID</th>
                 <th>Restaurant</th>
+                <th>Vendor</th>
                 <th>Date</th>
                 <th>Items</th>
                 <th>Batch Codes</th>
@@ -159,13 +177,13 @@ export default function PendingOrdersPage() {
             <tbody>
               {loading && pendingAppOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
+                  <td colSpan={9} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
                     Loading incoming app orders…
                   </td>
                 </tr>
               ) : pendingAppOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
+                  <td colSpan={9} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
                     No pending app orders right now.
                   </td>
                 </tr>
@@ -174,6 +192,7 @@ export default function PendingOrdersPage() {
                   <tr key={o.id}>
                     <td className="font-mono font-semibold" style={{ fontSize: 12.5 }}>{o.id}</td>
                     <td style={{ fontSize: 13, fontWeight: 500 }}>{o.restaurantName}</td>
+                    <td style={{ fontSize: 12.5 }}>{getOrderVendor(o)}</td>
                     <td style={{ fontSize: 12 }}>{o.createdAt.slice(0, 10)}</td>
                     <td style={{ fontSize: 12 }}>
                       <span className="font-semibold">{o.items.length}</span>{' '}
