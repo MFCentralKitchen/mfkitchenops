@@ -284,44 +284,42 @@ export async function getTrackingSnapshot(
   }
 
   const isAll = scopeKey === 'all';
+  const cutoffDate = getTwoDayCutoffDate();
+  const cutoffIso = `${cutoffDate}T00:00:00.000Z`;
 
-  const [catalog, invoiceDocs, wastageDocs] = await Promise.all([
+  const [catalog, allRecentInvoices, allRecentWastage] = await Promise.all([
     getSharedCatalog(forceRefresh),
-    isAll
-      ? runQuery({
-          from: [{ collectionId: 'invoices' }],
-          orderBy: [{ field: { fieldPath: 'createdAt' }, direction: 'DESCENDING' }],
-          limit: 300,
-        })
-      : runQuery({
-          from: [{ collectionId: 'invoices' }],
-          where: {
-            fieldFilter: {
-              field: { fieldPath: 'userId' },
-              op: 'EQUAL',
-              value: { stringValue: scopeKey },
-            },
-          },
-          orderBy: [{ field: { fieldPath: 'createdAt' }, direction: 'DESCENDING' }],
-          limit: 150,
-        }),
-    isAll
-      ? runQuery({
-          from: [{ collectionId: 'wastage' }],
-          limit: 300,
-        })
-      : runQuery({
-          from: [{ collectionId: 'wastage' }],
-          where: {
-            fieldFilter: {
-              field: { fieldPath: 'userId' },
-              op: 'EQUAL',
-              value: { stringValue: scopeKey },
-            },
-          },
-          limit: 150,
-        }),
+    runQuery({
+      from: [{ collectionId: 'invoices' }],
+      where: {
+        fieldFilter: {
+          field: { fieldPath: 'createdAt' },
+          op: 'GREATER_THAN_OR_EQUAL',
+          value: { stringValue: cutoffIso },
+        },
+      },
+      orderBy: [{ field: { fieldPath: 'createdAt' }, direction: 'DESCENDING' }],
+      limit: 500,
+    }),
+    runQuery({
+      from: [{ collectionId: 'wastage' }],
+      where: {
+        fieldFilter: {
+          field: { fieldPath: 'date' },
+          op: 'GREATER_THAN_OR_EQUAL',
+          value: { stringValue: cutoffDate },
+        },
+      },
+      limit: 500,
+    }),
   ]);
+
+  const invoiceDocs = isAll
+    ? allRecentInvoices
+    : allRecentInvoices.filter((d) => str(d.userId) === scopeKey);
+  const wastageDocs = isAll
+    ? allRecentWastage
+    : allRecentWastage.filter((d) => str(d.userId) === scopeKey);
 
   const {
     userDocs,
@@ -461,8 +459,6 @@ export async function getTrackingSnapshot(
   for (const r of recipeDocs) {
     recipeById.set(str(r.id), r);
   }
-
-  const cutoffDate = getTwoDayCutoffDate();
 
   // 1. Parse Orders (invoices) — MadrasOps keeps only last 2 days of orders without modifying shared Firestore
   const recentInvoiceDocs = invoiceDocs.filter((inv) => {
