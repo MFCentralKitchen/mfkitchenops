@@ -24,6 +24,7 @@ export async function PATCH(
       restaurant?: string;
       grnNumber?: string;
       receivedBy?: string;
+      receivedTime?: string;
       lines?: {
         sku: string;
         itemId?: string;
@@ -32,7 +33,11 @@ export async function PATCH(
         unitCost: number;
         orderedQty: number;
         receivedQty: number;
+        acceptedQty?: number;
         expiryDate: string;
+        temperature?: string;
+        condition?: string;
+        notes?: string;
       }[];
       total?: number;
     };
@@ -43,6 +48,7 @@ export async function PATCH(
       grnNumber: body.grnNumber || `GRN-${Date.now().toString().slice(-6)}`,
       receivedAt: now,
       receivedBy: body.receivedBy || session.name,
+      receivedTime: body.receivedTime || now.slice(11, 16),
       lines: body.lines ?? [],
       total: Number(body.total ?? 0),
     };
@@ -64,9 +70,10 @@ export async function PATCH(
     );
     if (!res.ok) return NextResponse.json({ error: 'Failed to receive PO' }, { status: res.status });
 
-    // Create GRN batch entries in ck_stock_in for each received line
+    // Create GRN batch entries in ck_stock_in for each accepted line
     for (const l of body.lines ?? []) {
-      if (!(l.receivedQty > 0)) continue;
+      const effectiveQty = l.acceptedQty ?? l.receivedQty;
+      if (!(effectiveQty > 0)) continue;
       const unit = (l.unit || 'kg').toLowerCase();
       const mult = unit === 'kg' || unit === 'l' ? 1000 : 1;
       const grnFields: Record<string, FirestoreValue> = {
@@ -75,14 +82,20 @@ export async function PATCH(
         supplier: encodeFirestoreValue(body.vendor || 'Supplier'),
         invoiceNumber: encodeFirestoreValue(body.poNumber || id),
         batchCode: encodeFirestoreValue(updatePayload.grnNumber),
-        quantityRaw: encodeFirestoreValue(l.receivedQty),
-        quantityBase: encodeFirestoreValue(l.receivedQty * mult),
+        quantityRaw: encodeFirestoreValue(effectiveQty),
+        quantityBase: encodeFirestoreValue(effectiveQty * mult),
+        receivedQty: encodeFirestoreValue(l.receivedQty),
+        acceptedQty: encodeFirestoreValue(effectiveQty),
+        temperature: encodeFirestoreValue(l.temperature || ''),
+        condition: encodeFirestoreValue(l.condition || 'Good — Accept in full'),
+        notes: encodeFirestoreValue(l.notes || ''),
         unitLevelRaw: encodeFirestoreValue(l.unit),
         baseUnitType: encodeFirestoreValue(unit === 'l' || unit === 'ml' ? 'l' : unit === 'pcs' ? 'pcs' : 'kg'),
-        pricePaid: encodeFirestoreValue(Number((l.receivedQty * l.unitCost).toFixed(2))),
+        pricePaid: encodeFirestoreValue(Number((effectiveQty * l.unitCost).toFixed(2))),
         deliveryDate: encodeFirestoreValue(now.slice(0, 10)),
         expiryDate: encodeFirestoreValue(l.expiryDate || ''),
-        receivedBy: encodeFirestoreValue(session.name),
+        receivedBy: encodeFirestoreValue(body.receivedBy || session.name),
+        receivedTime: encodeFirestoreValue(body.receivedTime || ''),
         restaurant: encodeFirestoreValue(body.restaurant || 'Central Kitchen'),
         createdAt: encodeFirestoreValue(now),
       };
@@ -93,7 +106,7 @@ export async function PATCH(
       });
       await adjustInventoryStock({
         ckItemId: l.itemId || l.sku,
-        deltaDisplayQty: l.receivedQty,
+        deltaDisplayQty: effectiveQty,
         unit: l.unit,
       });
     }

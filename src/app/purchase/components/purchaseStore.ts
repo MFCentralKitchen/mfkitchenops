@@ -33,7 +33,11 @@ export interface OrderLine {
   unitCost: number;
   orderedQty: number;
   receivedQty: number;
+  acceptedQty?: number;
   expiryDate: string;
+  temperature?: string;
+  condition?: string;
+  notes?: string;
 }
 
 export type OrderStatus = 'pending' | 'received';
@@ -55,6 +59,7 @@ export interface PurchaseOrder {
   grnNumber?: string;
   receivedAt?: string;
   receivedBy?: string;
+  receivedTime?: string;
 }
 
 export interface QuickPurchase {
@@ -231,7 +236,16 @@ export function usePurchaseStore() {
       payload: {
         grnNumber: string;
         receivedBy: string;
-        lines: { sku: string; receivedQty: number; expiryDate: string }[];
+        receivedTime?: string;
+        lines: {
+          sku: string;
+          receivedQty: number;
+          acceptedQty?: number;
+          expiryDate: string;
+          temperature?: string;
+          condition?: string;
+          notes?: string;
+        }[];
       }
     ) => {
       const target = sharedState.orders.find((o) => o.id === orderId);
@@ -241,11 +255,19 @@ export function usePurchaseStore() {
       const updatedLines: OrderLine[] = target.lines.map((l) => {
         const match = payload.lines.find((p) => p.sku === l.sku);
         return match
-          ? { ...l, receivedQty: match.receivedQty, expiryDate: match.expiryDate }
+          ? {
+              ...l,
+              receivedQty: match.receivedQty,
+              acceptedQty: match.acceptedQty ?? match.receivedQty,
+              expiryDate: match.expiryDate,
+              temperature: match.temperature,
+              condition: match.condition,
+              notes: match.notes,
+            }
           : l;
       });
       const updatedTotal = Number(
-        updatedLines.reduce((s, l) => s + l.receivedQty * l.unitCost, 0).toFixed(2)
+        updatedLines.reduce((s, l) => s + (l.acceptedQty ?? l.receivedQty) * l.unitCost, 0).toFixed(2)
       );
 
       const nextOrders: PurchaseOrder[] = sharedState.orders.map((o) =>
@@ -256,6 +278,7 @@ export function usePurchaseStore() {
               grnNumber: payload.grnNumber,
               receivedAt: now,
               receivedBy: payload.receivedBy,
+              receivedTime: payload.receivedTime,
               lines: updatedLines,
               total: updatedTotal,
             }
@@ -263,7 +286,7 @@ export function usePurchaseStore() {
       );
 
       const newReceipts: StockReceipt[] = updatedLines
-        .filter((l) => l.receivedQty > 0)
+        .filter((l) => (l.acceptedQty ?? l.receivedQty) > 0)
         .map((l) => ({
           id: uid('grn'),
           restaurant: target.restaurant,
@@ -272,7 +295,7 @@ export function usePurchaseStore() {
           category: l.category,
           unit: l.unit,
           unitCost: l.unitCost,
-          quantity: l.receivedQty,
+          quantity: l.acceptedQty ?? l.receivedQty,
           expiryDate: l.expiryDate,
           grnNumber: payload.grnNumber,
           sourceType: 'Purchase Order',
@@ -295,6 +318,7 @@ export function usePurchaseStore() {
           restaurant: target.restaurant,
           grnNumber: payload.grnNumber,
           receivedBy: payload.receivedBy,
+          receivedTime: payload.receivedTime,
           lines: updatedLines,
           total: updatedTotal,
         }),

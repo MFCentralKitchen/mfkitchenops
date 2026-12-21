@@ -41,6 +41,7 @@ export async function PATCH(
       'discountValue',
       'discountReason',
       'discountedTotal',
+      'receiptDetails',
       'updatedAt',
     ];
 

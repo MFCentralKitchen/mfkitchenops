@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Clock, Plus, Search, PackageCheck, Eye, CheckCircle, X, RefreshCw } from 'lucide-react';
+import { Clock, Plus, Search, PackageCheck, Eye, CheckCircle, X, RefreshCw, Thermometer } from 'lucide-react';
 import { toast } from 'sonner';
 import AppLayout from '@/components/AppLayout';
 import StatusBadge from '@/components/ui/StatusBadge';
@@ -13,6 +13,18 @@ import { PurchaseOrder, formatDate, usePurchaseStore } from '../components/purch
 import ReceiveOrderPanel from '../components/ReceiveOrderPanel';
 import OrderDetailPanel from '../components/OrderDetailPanel';
 
+const CONDITION_OPTIONS = [
+  'Good — Accept in full',
+  'Short Delivery — Partial Accept',
+  'Damaged / Compromised',
+  'Rejected — Out of Temp',
+];
+
+function nowHHMM(): string {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
 export default function PendingOrdersPage() {
   const { user, lockedRestaurant } = useAuth();
   const { data, loading, refresh } = useHounslowTracking();
@@ -21,8 +33,28 @@ export default function PendingOrdersPage() {
   const [search, setSearch] = useState('');
   const [acceptingId, setAcceptingId] = useState<string | null>(null);
   const [viewingAppOrder, setViewingAppOrder] = useState<HounslowOrder | null>(null);
+  const [appReceiver, setAppReceiver] = useState('');
+  const [appReceivedTime, setAppReceivedTime] = useState(nowHHMM);
+  const [appVerifyLines, setAppVerifyLines] = useState<
+    { receivedQty: number; acceptedQty: number; temperature: string; condition: string; notes: string }[]
+  >([]);
   const [receiving, setReceiving] = useState<PurchaseOrder | null>(null);
   const [viewingVendorOrder, setViewingVendorOrder] = useState<PurchaseOrder | null>(null);
+
+  const openVerifyAppOrder = (o: HounslowOrder) => {
+    setViewingAppOrder(o);
+    setAppReceiver(user?.name || o.restaurantName);
+    setAppReceivedTime(nowHHMM());
+    setAppVerifyLines(
+      o.items.map((it) => ({
+        receivedQty: it.quantity,
+        acceptedQty: it.quantity,
+        temperature: '',
+        condition: CONDITION_OPTIONS[0],
+        notes: '',
+      }))
+    );
+  };
 
   const getOrderVendor = (o: HounslowOrder): string => {
     const vendors = new Set<string>();
@@ -70,20 +102,66 @@ export default function PendingOrdersPage() {
       });
   }, [vendorOrders, lockedRestaurant, search]);
 
-  const handleAcceptAppOrder = async (order: HounslowOrder) => {
+  const handleAcceptAppOrder = async (order: HounslowOrder, verified?: typeof appVerifyLines) => {
+    if (verified) {
+      if (!appReceiver.trim() || !appReceivedTime) {
+        toast.error('Enter Received By and Time of Receipt');
+        return;
+      }
+      const badNoteIdx = verified.findIndex(
+        (v) => v.condition !== CONDITION_OPTIONS[0] && !v.notes.trim()
+      );
+      if (badNoteIdx !== -1) {
+        toast.error(`Enter notes/reason for "${order.items[badNoteIdx]?.title}"`);
+        return;
+      }
+    }
+
     setAcceptingId(order.id);
     try {
+      const payload: Record<string, unknown> = { orderStatus: 'accepted' };
+      if (verified && verified.length === order.items.length) {
+        const updatedItems = order.items.map((it, idx) => {
+          const v = verified[idx];
+          return {
+            title: it.title,
+            brand: it.brand || 'Madras Flavours',
+            units: it.units || 'Each',
+            price: Number(it.price) || 0,
+            quantity: Number(v.acceptedQty) || 0,
+            receivedQty: Number(v.receivedQty) || 0,
+            acceptedQty: Number(v.acceptedQty) || 0,
+            temperature: v.temperature || '',
+            condition: v.condition,
+            notes: v.notes || '',
+            ...(it.ckMappedItemId ? { ckMappedItemId: it.ckMappedItemId } : {}),
+            ...(it.ckMappedPackingTypeId ? { ckMappedPackingTypeId: it.ckMappedPackingTypeId } : {}),
+            ...(it.batchCodes.length > 0 ? { batchCodes: it.batchCodes } : {}),
+            ...(it.batchAllocations.length > 0 ? { batchAllocations: it.batchAllocations } : {}),
+          };
+        });
+        payload.items = updatedItems;
+        payload.totalPrice = Number(
+          updatedItems.reduce((s, it) => s + it.price * it.quantity, 0).toFixed(2)
+        );
+        payload.receiptDetails = {
+          receivedBy: appReceiver.trim(),
+          receivedTime: appReceivedTime,
+          verifiedAt: new Date().toISOString(),
+        };
+      }
+
       const res = await fetch(`/api/invoices/${encodeURIComponent(order.id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ orderStatus: 'accepted' }),
+        body: JSON.stringify(payload),
       });
       if (!res.ok) {
         const err = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(err.error || 'Failed to accept order');
       }
       toast.success(`Order ${order.id} accepted`, {
-        description: `${order.items.length} items & batch codes moved into Restaurant Inventory.`,
+        description: `${order.items.length} items & Julian batch codes moved into Restaurant Inventory.`,
       });
       setViewingAppOrder(null);
       await refresh();
@@ -231,18 +309,18 @@ export default function PendingOrdersPage() {
                           type="button"
                           className="btn-secondary"
                           style={{ padding: '4px 10px', fontSize: 11.5 }}
-                          onClick={() => setViewingAppOrder(o)}
+                          onClick={() => openVerifyAppOrder(o)}
                         >
-                          <Eye size={12} /> View
+                          <Eye size={12} /> View / Verify
                         </button>
                         <button
                           type="button"
                           disabled={acceptingId === o.id}
                           className="btn-primary"
                           style={{ padding: '4px 10px', fontSize: 11.5 }}
-                          onClick={() => void handleAcceptAppOrder(o)}
+                          onClick={() => openVerifyAppOrder(o)}
                         >
-                          <CheckCircle size={12} /> {acceptingId === o.id ? 'Accepting…' : 'Accept & Add Stock'}
+                          <CheckCircle size={12} /> Accept &amp; Add Stock
                         </button>
                       </div>
                     </td>
@@ -302,68 +380,171 @@ export default function PendingOrdersPage() {
         </div>
       )}
 
-      {/* App Order Items & Batch Codes Modal */}
+      {/* App Order Verify Delivery & Accept Modal */}
       {viewingAppOrder && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4"
           style={{ background: 'rgba(15,23,42,0.5)' }}
           onClick={() => setViewingAppOrder(null)}
         >
-          <div className="card w-full max-w-2xl max-h-[85vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+          <div className="card w-full max-w-3xl max-h-[88vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-start justify-between mb-4 pb-3 border-b" style={{ borderColor: 'var(--border)' }}>
               <div>
-                <h2 className="section-title">Order {viewingAppOrder.id} · {viewingAppOrder.restaurantName}</h2>
+                <h2 className="section-title">Verify Delivery — {viewingAppOrder.id}</h2>
                 <p style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>
-                  Placed {viewingAppOrder.createdAt.slice(0, 10)} · Total £{viewingAppOrder.totalPrice.toFixed(2)}
+                  {viewingAppOrder.restaurantName} · Placed {viewingAppOrder.createdAt.slice(0, 10)} · Total £{viewingAppOrder.totalPrice.toFixed(2)}
                 </p>
               </div>
               <button type="button" className="btn-ghost" onClick={() => setViewingAppOrder(null)}><X size={16} /></button>
             </div>
-            <div className="overflow-x-auto mb-5">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Item</th>
-                    <th>Qty &amp; Unit</th>
-                    <th>Price</th>
-                    <th>Line Total</th>
-                    <th>Batch Codes</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {viewingAppOrder.items.map((it, idx) => (
-                    <tr key={idx}>
-                      <td className="font-semibold" style={{ fontSize: 12.5 }}>{it.title}</td>
-                      <td style={{ fontSize: 12 }}>{it.quantity} {it.units}</td>
-                      <td style={{ fontSize: 12 }}>£{it.price.toFixed(2)}</td>
-                      <td className="font-semibold" style={{ fontSize: 12 }}>£{it.lineTotal.toFixed(2)}</td>
-                      <td>
-                        <div className="flex flex-wrap gap-1">
+
+            {/* Receipt Details */}
+            <div className="mb-5 pb-4 border-b" style={{ borderColor: 'var(--border)' }}>
+              <h3 style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 10 }}>Receipt Details</h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="label-text block mb-1">Received By *</label>
+                  <input
+                    className="input-field"
+                    placeholder="Your name"
+                    value={appReceiver}
+                    onChange={(e) => setAppReceiver(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="label-text block mb-1">Time of Receipt *</label>
+                  <input
+                    type="time"
+                    className="input-field"
+                    value={appReceivedTime}
+                    onChange={(e) => setAppReceivedTime(e.target.value)}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Verify Each Item */}
+            <div className="flex items-center justify-between mb-3">
+              <h3 style={{ fontSize: 13.5, fontWeight: 700 }}>Verify Each Item ({viewingAppOrder.items.length})</h3>
+              <span className="badge badge-warning">Julian FIFO Verification</span>
+            </div>
+
+            <div className="space-y-3 mb-5">
+              {viewingAppOrder.items.map((it, idx) => {
+                const v = appVerifyLines[idx] ?? {
+                  receivedQty: it.quantity,
+                  acceptedQty: it.quantity,
+                  temperature: '',
+                  condition: CONDITION_OPTIONS[0],
+                  notes: '',
+                };
+                const needsNotes = v.condition !== CONDITION_OPTIONS[0];
+                const updateLine = (patch: Partial<typeof v>) =>
+                  setAppVerifyLines((prev) =>
+                    prev.map((row, i) => (i === idx ? { ...row, ...patch } : row))
+                  );
+
+                return (
+                  <div key={idx} className="rounded-lg border p-3.5" style={{ borderColor: 'var(--border)', background: '#FAFAFA' }}>
+                    <div className="flex items-start justify-between gap-2 mb-2.5">
+                      <div>
+                        <div className="font-semibold" style={{ fontSize: 13.5 }}>{it.title}</div>
+                        <div className="flex flex-wrap items-center gap-2 mt-1">
                           {it.batchCodes.length > 0 ? (
                             it.batchCodes.map((c) => (
-                              <span key={c} className="rounded px-1.5 py-0.5 text-[11px] font-mono font-semibold" style={{ background: '#DCFCE7', color: '#166534' }}>
+                              <span key={c} className="rounded px-1.5 py-0.5 text-[11px] font-mono font-semibold" style={{ background: '#FEE2E2', color: '#991B1B' }}>
                                 {c}
                               </span>
                             ))
                           ) : (
-                            <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Julian FIFO on accept</span>
+                            <span className="rounded px-1.5 py-0.5 text-[11px] font-mono font-semibold" style={{ background: '#FEF3C7', color: '#92400E' }}>
+                              Julian FIFO on accept
+                            </span>
                           )}
+                          <span style={{ fontSize: 11.5, color: 'var(--muted-foreground)' }}>
+                            Expected: <strong>{it.quantity} {it.units}</strong> · £{it.price.toFixed(2)}/{it.units}
+                          </span>
                         </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div>
+                        <label className="label-text block mb-1">Received Qty ({it.units}) *</label>
+                        <input
+                          type="number"
+                          min={0}
+                          step={0.1}
+                          className="input-field"
+                          value={v.receivedQty}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            updateLine({ receivedQty: val, acceptedQty: val });
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <label className="label-text block mb-1">Accepted Qty ({it.units}) *</label>
+                        <input
+                          type="number"
+                          min={0}
+                          step={0.1}
+                          className="input-field"
+                          value={v.acceptedQty}
+                          onChange={(e) => updateLine({ acceptedQty: Number(e.target.value) })}
+                        />
+                      </div>
+                      <div>
+                        <label className="label-text flex items-center gap-1 mb-1">
+                          <Thermometer size={12} /> Temperature (°C)
+                        </label>
+                        <input
+                          type="text"
+                          className="input-field"
+                          placeholder="e.g. 4°C"
+                          value={v.temperature}
+                          onChange={(e) => updateLine({ temperature: e.target.value })}
+                        />
+                      </div>
+                      <div>
+                        <label className="label-text block mb-1">Condition *</label>
+                        <select
+                          className="input-field"
+                          value={v.condition}
+                          onChange={(e) => updateLine({ condition: e.target.value })}
+                        >
+                          {CONDITION_OPTIONS.map((opt) => (
+                            <option key={opt} value={opt}>{opt}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="md:col-span-2">
+                        <label className="label-text block mb-1">
+                          Notes / Reason {needsNotes ? '*' : '(required if condition ≠ Good)'}
+                        </label>
+                        <input
+                          type="text"
+                          className="input-field"
+                          placeholder="e.g. 2 kg short — vehicle capacity issue"
+                          value={v.notes}
+                          onChange={(e) => updateLine({ notes: e.target.value })}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
+
             <div className="flex justify-end gap-2">
-              <button type="button" className="btn-secondary" onClick={() => setViewingAppOrder(null)}>Close</button>
+              <button type="button" className="btn-secondary" onClick={() => setViewingAppOrder(null)}>Cancel</button>
               <button
                 type="button"
                 disabled={acceptingId === viewingAppOrder.id}
                 className="btn-primary"
-                onClick={() => void handleAcceptAppOrder(viewingAppOrder)}
+                onClick={() => void handleAcceptAppOrder(viewingAppOrder, appVerifyLines)}
               >
-                <CheckCircle size={14} /> {acceptingId === viewingAppOrder.id ? 'Accepting…' : 'Accept & Add to Inventory'}
+                <CheckCircle size={14} /> {acceptingId === viewingAppOrder.id ? 'Posting…' : 'Verify & Accept — Add Stock'}
               </button>
             </div>
           </div>
