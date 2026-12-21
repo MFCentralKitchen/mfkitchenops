@@ -86,6 +86,10 @@ export interface HounslowOrderLine {
 
 export interface HounslowOrder {
   id: string;
+  sourceType?: 'app_order' | 'purchase_order' | 'quick_purchase';
+  sourceDocId?: string;
+  vendorName?: string;
+  invoiceNo?: string;
   restaurantName: string;
   userId: string;
   name?: string;
@@ -426,6 +430,7 @@ export interface HounslowTrackingSnapshot {
   fetchedAt: string;
   summary: HounslowTrackingSummary;
   orders: HounslowOrder[];
+  vendorInvoices?: HounslowOrder[];
   batches: UnifiedBatchRecord[];
   inventory: HounslowInventoryRow[];
   recipes: HounslowRecipeCostRow[];

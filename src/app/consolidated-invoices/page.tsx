@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
-import { useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
+import { useHounslowTracking, clearTrackingClientCache } from '@/lib/tracking/useHounslowTracking';
 
 type PeriodMode = 'all' | 'fortnight1' | 'fortnight2' | 'month' | 'custom';
 
@@ -45,13 +45,22 @@ export default function ConsolidatedInvoicesPage() {
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
   const [paymentFilter, setPaymentFilter] = useState<'all' | 'paid' | 'unpaid'>('all');
+  const [vendorFilter, setVendorFilter] = useState('All');
   const [expandedInvoiceId, setExpandedInvoiceId] = useState<string | null>(null);
   const [showDiscountCols, setShowDiscountCols] = useState(true);
   const [rowEdits, setRowEdits] = useState<Record<string, RowDiscountEdit>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
   const [bulkUpdating, setBulkUpdating] = useState(false);
 
-  const orders = data?.orders ?? [];
+  const orders = data?.vendorInvoices ?? data?.orders ?? [];
+
+  const vendors = useMemo(
+    () => [
+      'All',
+      ...Array.from(new Set(orders.map((inv) => inv.vendorName || 'Madras Flavours CK'))).sort(),
+    ],
+    [orders]
+  );
 
   const dateRange = useMemo(() => {
     if (periodMode === 'all') return { from: '', to: '', label: 'All Loaded Invoices' };
@@ -90,13 +99,41 @@ export default function ConsolidatedInvoicesPage() {
   const filteredOrders = useMemo(() => {
     return orders.filter((inv) => {
       const day = inv.createdAt.slice(0, 10);
+      const vName = inv.vendorName || 'Madras Flavours CK';
+      if (vendorFilter !== 'All' && vName !== vendorFilter) return false;
       if (dateRange.from && day < dateRange.from) return false;
       if (dateRange.to && day > dateRange.to) return false;
       if (paymentFilter === 'paid' && !inv.isBillPaid) return false;
       if (paymentFilter === 'unpaid' && inv.isBillPaid) return false;
       return true;
     });
-  }, [orders, dateRange, paymentFilter]);
+  }, [orders, dateRange, vendorFilter, paymentFilter]);
+
+  const byVendor = useMemo(() => {
+    const map = new Map<
+      string,
+      { vendor: string; count: number; grossTotal: number; netTotal: number; paidTotal: number; pendingTotal: number }
+    >();
+    for (const inv of filteredOrders) {
+      const vName = inv.vendorName || 'Madras Flavours CK';
+      const cur = map.get(vName) ?? {
+        vendor: vName,
+        count: 0,
+        grossTotal: 0,
+        netTotal: 0,
+        paidTotal: 0,
+        pendingTotal: 0,
+      };
+      const net = inv.discountedTotal ?? inv.totalPrice;
+      cur.count += 1;
+      cur.grossTotal += inv.totalPrice;
+      cur.netTotal += net;
+      if (inv.isBillPaid) cur.paidTotal += net;
+      else cur.pendingTotal += net;
+      map.set(vName, cur);
+    }
+    return Array.from(map.values()).sort((a, b) => b.netTotal - a.netTotal);
+  }, [filteredOrders]);
 
   const byRestaurant = useMemo(() => {
     const map = new Map<
@@ -149,13 +186,18 @@ export default function ConsolidatedInvoicesPage() {
       discountReason: inv.discountReason ?? '',
     };
 
+  const getPatchUrl = (inv: (typeof filteredOrders)[0]) =>
+    inv.sourceType === 'purchase_order' || inv.sourceType === 'quick_purchase'
+      ? `/api/purchase/${encodeURIComponent(inv.sourceDocId || inv.id)}`
+      : `/api/invoices/${encodeURIComponent(inv.id)}`;
+
   const saveRowDiscount = async (inv: (typeof filteredOrders)[0]) => {
     const ed = getRowEdit(inv);
     const discVal = ed.discountType !== 'none' ? Number(ed.discountValue) || 0 : 0;
     const discountedTotal = calcDiscounted(inv.totalPrice, ed.discountType, discVal);
     setSavingId(inv.id);
     try {
-      const res = await fetch(`/api/invoices/${encodeURIComponent(inv.id)}`, {
+      const res = await fetch(getPatchUrl(inv), {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -163,10 +205,14 @@ export default function ConsolidatedInvoicesPage() {
           discountValue: ed.discountType !== 'none' ? discVal : null,
           discountReason: ed.discountType !== 'none' ? ed.discountReason : null,
           discountedTotal,
+          ...(inv.sourceType && inv.sourceType !== 'app_order'
+            ? { billingOnly: true, sourceType: inv.sourceType }
+            : {}),
         }),
       });
       if (!res.ok) throw new Error('Failed to save discount');
       toast.success(`Discount saved for ${inv.id}`);
+      clearTrackingClientCache();
       await refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Save failed');
@@ -181,13 +227,20 @@ export default function ConsolidatedInvoicesPage() {
     try {
       for (const inv of filteredOrders) {
         if (inv.isBillPaid === paid) continue;
-        await fetch(`/api/invoices/${encodeURIComponent(inv.id)}`, {
+        await fetch(getPatchUrl(inv), {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ isBillPaid: paid, paymentStatus: paid ? 'Paid' : 'Pending' }),
+          body: JSON.stringify({
+            isBillPaid: paid,
+            paymentStatus: paid ? 'Paid' : 'Pending',
+            ...(inv.sourceType && inv.sourceType !== 'app_order'
+              ? { billingOnly: true, sourceType: inv.sourceType }
+              : {}),
+          }),
         });
       }
       toast.success(`Marked statement invoices as ${paid ? 'Paid' : 'Pending'}`);
+      clearTrackingClientCache();
       await refresh();
     } catch {
       toast.error('Bulk payment update failed');
@@ -288,6 +341,17 @@ export default function ConsolidatedInvoicesPage() {
               <input type="date" className="input-field" style={{ width: 155 }} value={customTo} onChange={(e) => setCustomTo(e.target.value)} />
             </>
           )}
+
+          <select
+            className="input-field"
+            style={{ width: 170 }}
+            value={vendorFilter}
+            onChange={(e) => setVendorFilter(e.target.value)}
+          >
+            {vendors.map((v) => (
+              <option key={v} value={v}>{v === 'All' ? 'All Vendors' : v}</option>
+            ))}
+          </select>
 
           <select
             className="input-field"
@@ -419,6 +483,56 @@ export default function ConsolidatedInvoicesPage() {
         </div>
       )}
 
+      {/* Vendor Consolidated Summary */}
+      {byVendor.length > 0 && (
+        <div className="card p-0 overflow-hidden mb-6">
+          <div className="px-4 py-3 border-b" style={{ borderColor: 'var(--border)' }}>
+            <h3 style={{ fontSize: 14, fontWeight: 700 }}>
+              Vendor Consolidated Summary ({byVendor.length} vendors)
+            </h3>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Vendor / Supplier</th>
+                  <th>Invoices</th>
+                  <th>Gross Total</th>
+                  <th>Net Total</th>
+                  <th>Paid</th>
+                  <th>Outstanding</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {byVendor.map((v) => (
+                  <tr key={v.vendor}>
+                    <td style={{ fontWeight: 600 }}>{v.vendor}</td>
+                    <td>{v.count}</td>
+                    <td>£{v.grossTotal.toFixed(2)}</td>
+                    <td style={{ fontWeight: 700 }}>£{v.netTotal.toFixed(2)}</td>
+                    <td style={{ color: '#166534', fontWeight: 600 }}>£{v.paidTotal.toFixed(2)}</td>
+                    <td style={{ color: v.pendingTotal > 0 ? '#92400E' : 'var(--muted-foreground)', fontWeight: 600 }}>
+                      £{v.pendingTotal.toFixed(2)}
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ padding: '5px 10px', fontSize: 12 }}
+                        onClick={() => setVendorFilter(vendorFilter === v.vendor ? 'All' : v.vendor)}
+                      >
+                        {vendorFilter === v.vendor ? 'Show All' : 'Filter Vendor'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* Statement Invoices with Per-Row Discount Editor */}
       <div className="card p-0 overflow-hidden">
         <div className="px-4 py-3 border-b" style={{ borderColor: 'var(--border)' }}>
@@ -431,6 +545,7 @@ export default function ConsolidatedInvoicesPage() {
             <thead>
               <tr>
                 <th>Invoice ID</th>
+                <th>Vendor</th>
                 <th>Restaurant</th>
                 <th>Date</th>
                 <th>Gross</th>
@@ -449,13 +564,13 @@ export default function ConsolidatedInvoicesPage() {
             <tbody>
               {loading && orders.length === 0 ? (
                 <tr>
-                  <td colSpan={showDiscountCols ? 10 : 7} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
+                  <td colSpan={showDiscountCols ? 11 : 8} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
                     Loading statement invoices…
                   </td>
                 </tr>
               ) : filteredOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={showDiscountCols ? 10 : 7} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
+                  <td colSpan={showDiscountCols ? 11 : 8} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
                     No invoices in this period.
                   </td>
                 </tr>
@@ -471,7 +586,15 @@ export default function ConsolidatedInvoicesPage() {
                   return (
                     <React.Fragment key={inv.id}>
                       <tr>
-                        <td className="font-mono font-semibold" style={{ fontSize: 12 }}>{inv.id}</td>
+                        <td className="font-mono font-semibold" style={{ fontSize: 12 }}>
+                          <div>{inv.id}</div>
+                          {inv.invoiceNo && inv.invoiceNo !== inv.id && (
+                            <div style={{ fontSize: 10.5, color: 'var(--muted-foreground)' }}>
+                              Inv: {inv.invoiceNo}
+                            </div>
+                          )}
+                        </td>
+                        <td style={{ fontSize: 12, fontWeight: 600 }}>{inv.vendorName || 'Madras Flavours CK'}</td>
                         <td style={{ fontWeight: 500 }}>{inv.restaurantName}</td>
                         <td style={{ color: 'var(--muted-foreground)' }}>{inv.createdAt.slice(0, 10)}</td>
                         <td>£{inv.totalPrice.toFixed(2)}</td>
@@ -566,7 +689,7 @@ export default function ConsolidatedInvoicesPage() {
                       </tr>
                       {expanded && (
                         <tr>
-                          <td colSpan={showDiscountCols ? 10 : 7} style={{ background: 'var(--background)', padding: 16 }}>
+                          <td colSpan={showDiscountCols ? 11 : 8} style={{ background: 'var(--background)', padding: 16 }}>
                             <table className="data-table">
                               <thead>
                                 <tr>

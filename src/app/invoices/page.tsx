@@ -21,7 +21,7 @@ import {
 import { toast } from 'sonner';
 import StatusBadge from '@/components/ui/StatusBadge';
 import { useAuth } from '@/contexts/AuthContext';
-import { useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
+import { useHounslowTracking, clearTrackingClientCache } from '@/lib/tracking/useHounslowTracking';
 import { HounslowOrder, HounslowOrderLine } from '@/lib/tracking/types';
 import { calculateUnitPricing, inferPackMultiplierBase } from '@/lib/units/unitConversion';
 
@@ -48,6 +48,7 @@ export default function InvoicesPage() {
   const canDelete = user?.roleKey !== 'restaurant_manager';
 
   const [search, setSearch] = useState('');
+  const [vendorFilter, setVendorFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
   const [paymentFilter, setPaymentFilter] = useState<'all' | 'paid' | 'unpaid'>('all');
   const [dateFrom, setDateFrom] = useState('');
@@ -68,17 +69,29 @@ export default function InvoicesPage() {
   const [editDiscountReason, setEditDiscountReason] = useState('');
   const [savingModal, setSavingModal] = useState(false);
 
-  const orders = data?.orders ?? [];
+  const orders = data?.vendorInvoices ?? data?.orders ?? [];
+
+  const vendors = useMemo(
+    () => [
+      'All',
+      ...Array.from(new Set(orders.map((inv) => inv.vendorName || 'Madras Flavours CK'))).sort(),
+    ],
+    [orders]
+  );
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = orders.filter((inv) => {
+      const vName = inv.vendorName || 'Madras Flavours CK';
       const matchSearch =
         !q ||
         inv.id.toLowerCase().includes(q) ||
+        (inv.invoiceNo ?? '').toLowerCase().includes(q) ||
+        vName.toLowerCase().includes(q) ||
         inv.restaurantName.toLowerCase().includes(q) ||
         inv.batchCodes.some((c) => c.toLowerCase().includes(q)) ||
         inv.items.some((i) => i.title.toLowerCase().includes(q));
+      const matchVendor = vendorFilter === 'All' || vName === vendorFilter;
       const matchStatus = statusFilter === 'All' || inv.orderStatus.toLowerCase() === statusFilter;
       const matchPay =
         paymentFilter === 'all' ||
@@ -87,7 +100,7 @@ export default function InvoicesPage() {
       const day = inv.createdAt.slice(0, 10);
       const matchFrom = !dateFrom || day >= dateFrom;
       const matchTo = !dateTo || day <= dateTo;
-      return matchSearch && matchStatus && matchPay && matchFrom && matchTo;
+      return matchSearch && matchVendor && matchStatus && matchPay && matchFrom && matchTo;
     });
 
     return [...list].sort((a, b) => {
@@ -101,7 +114,7 @@ export default function InvoicesPage() {
       }
       return sortDir === 'asc' ? cmp : -cmp;
     });
-  }, [orders, search, statusFilter, paymentFilter, dateFrom, dateTo, sortKey, sortDir]);
+  }, [orders, search, vendorFilter, statusFilter, paymentFilter, dateFrom, dateTo, sortKey, sortDir]);
 
   const toggleSort = (key: typeof sortKey) => {
     if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -134,19 +147,32 @@ export default function InvoicesPage() {
     [modalSubtotal, editDiscountType, editDiscountValue]
   );
 
-  const patchInvoice = async (id: string, payload: Record<string, unknown>, successMsg: string) => {
-    setSavingId(id);
+  const getPatchTarget = (inv: HounslowOrder) => {
+    if (inv.sourceType === 'purchase_order' || inv.sourceType === 'quick_purchase') {
+      return `/api/purchase/${encodeURIComponent(inv.sourceDocId || inv.id)}`;
+    }
+    return `/api/invoices/${encodeURIComponent(inv.id)}`;
+  };
+
+  const patchInvoice = async (inv: HounslowOrder, payload: Record<string, unknown>, successMsg: string) => {
+    setSavingId(inv.id);
     try {
-      const res = await fetch(`/api/invoices/${encodeURIComponent(id)}`, {
+      const res = await fetch(getPatchTarget(inv), {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          ...payload,
+          ...(inv.sourceType && inv.sourceType !== 'app_order'
+            ? { billingOnly: true, sourceType: inv.sourceType }
+            : {}),
+        }),
       });
       if (!res.ok) {
         const err = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(err.error || 'Failed to update invoice');
       }
       toast.success(successMsg);
+      clearTrackingClientCache();
       await refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Update failed');
@@ -174,7 +200,7 @@ export default function InvoicesPage() {
 
       const discVal = editDiscountType !== 'none' ? Number(editDiscountValue) || 0 : 0;
 
-      const res = await fetch(`/api/invoices/${encodeURIComponent(modalInvoice.id)}`, {
+      const res = await fetch(getPatchTarget(modalInvoice), {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -187,6 +213,9 @@ export default function InvoicesPage() {
           discountValue: editDiscountType !== 'none' ? discVal : null,
           discountReason: editDiscountType !== 'none' ? editDiscountReason : null,
           discountedTotal: modalDiscountedTotal,
+          ...(modalInvoice.sourceType && modalInvoice.sourceType !== 'app_order'
+            ? { billingOnly: true, sourceType: modalInvoice.sourceType }
+            : {}),
         }),
       });
 
@@ -197,6 +226,7 @@ export default function InvoicesPage() {
 
       toast.success(`Invoice ${modalInvoice.id} updated`);
       setModalInvoice(null);
+      clearTrackingClientCache();
       await refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Failed to update invoice');
@@ -209,7 +239,12 @@ export default function InvoicesPage() {
     if (!confirmDelete) return;
     try {
       for (const id of confirmDelete.ids) {
-        const res = await fetch(`/api/invoices/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        const targetInv = orders.find((o) => o.id === id);
+        const delUrl =
+          targetInv?.sourceType === 'purchase_order' || targetInv?.sourceType === 'quick_purchase'
+            ? `/api/purchase/${encodeURIComponent(targetInv.sourceDocId || targetInv.id)}?sourceType=${targetInv.sourceType}`
+            : `/api/invoices/${encodeURIComponent(id)}`;
+        const res = await fetch(delUrl, { method: 'DELETE' });
         if (!res.ok) {
           const err = (await res.json().catch(() => ({}))) as { error?: string };
           throw new Error(err.error || `Failed to delete ${id}`);
@@ -218,6 +253,7 @@ export default function InvoicesPage() {
       toast.success(`Deleted ${confirmDelete.ids.length} invoice(s)`);
       setSelectedIds(new Set());
       setConfirmDelete(null);
+      clearTrackingClientCache();
       await refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Delete failed');
@@ -333,6 +369,16 @@ export default function InvoicesPage() {
         </div>
         <select
           className="input-field"
+          style={{ width: 165 }}
+          value={vendorFilter}
+          onChange={(e) => setVendorFilter(e.target.value)}
+        >
+          {vendors.map((v) => (
+            <option key={v} value={v}>{v === 'All' ? 'All Vendors' : v}</option>
+          ))}
+        </select>
+        <select
+          className="input-field"
           style={{ width: 150 }}
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
@@ -375,6 +421,7 @@ export default function InvoicesPage() {
                   </th>
                 )}
                 <th>Invoice ID</th>
+                <th>Vendor</th>
                 <th className="cursor-pointer" onClick={() => toggleSort('restaurantName')}>
                   <span className="inline-flex items-center gap-1">Restaurant <ArrowUpDown size={11} /></span>
                 </th>
@@ -394,13 +441,13 @@ export default function InvoicesPage() {
             <tbody>
               {loading && orders.length === 0 ? (
                 <tr>
-                  <td colSpan={canDelete ? 10 : 9} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
+                  <td colSpan={canDelete ? 11 : 10} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
                     Loading invoices…
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={canDelete ? 10 : 9} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
+                  <td colSpan={canDelete ? 11 : 10} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
                     No invoices matched your filters.
                   </td>
                 </tr>
@@ -425,7 +472,15 @@ export default function InvoicesPage() {
                         </td>
                       )}
                       <td className="font-mono font-semibold" style={{ fontSize: 12 }}>
-                        {inv.id}
+                        <div>{inv.id}</div>
+                        {inv.invoiceNo && inv.invoiceNo !== inv.id && (
+                          <div style={{ fontSize: 10.5, color: 'var(--muted-foreground)' }}>
+                            Inv: {inv.invoiceNo}
+                          </div>
+                        )}
+                      </td>
+                      <td style={{ fontSize: 12, fontWeight: 600 }}>
+                        {inv.vendorName || 'Madras Flavours CK'}
                       </td>
                       <td style={{ fontSize: 12.5, fontWeight: 500 }}>{inv.restaurantName}</td>
                       <td style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>
@@ -469,7 +524,7 @@ export default function InvoicesPage() {
                           disabled={busy}
                           onChange={(e) =>
                             void patchInvoice(
-                              inv.id,
+                              inv,
                               { orderStatus: e.target.value },
                               `Order ${inv.id} marked ${e.target.value}`
                             )
@@ -486,7 +541,7 @@ export default function InvoicesPage() {
                           disabled={busy}
                           onClick={() =>
                             void patchInvoice(
-                              inv.id,
+                              inv,
                               { isBillPaid: !inv.isBillPaid, paymentStatus: !inv.isBillPaid ? 'Paid' : 'Pending' },
                               `Invoice ${inv.id} marked ${!inv.isBillPaid ? 'Paid' : 'Pending'}`
                             )

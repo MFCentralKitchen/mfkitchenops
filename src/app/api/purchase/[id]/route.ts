@@ -19,6 +19,27 @@ export async function PATCH(
   try {
     const { id } = await context.params;
     const body = (await request.json()) as {
+      billingOnly?: boolean;
+      sourceType?: 'purchase_order' | 'quick_purchase';
+      isBillPaid?: boolean;
+      paymentStatus?: string;
+      orderStatus?: string;
+      status?: string;
+      discountType?: string | null;
+      discountValue?: number | null;
+      discountReason?: string | null;
+      discountedTotal?: number | null;
+      totalPrice?: number;
+      items?: {
+        sku?: string;
+        title?: string;
+        name?: string;
+        units?: string;
+        unit?: string;
+        price?: number;
+        unitCost?: number;
+        quantity?: number;
+      }[];
       poNumber?: string;
       vendor?: string;
       restaurant?: string;
@@ -41,6 +62,78 @@ export async function PATCH(
       }[];
       total?: number;
     };
+
+    const isBillingPatch =
+      Boolean(body.billingOnly) ||
+      (!body.grnNumber &&
+        ('isBillPaid' in body ||
+          'discountType' in body ||
+          'discountedTotal' in body ||
+          'orderStatus' in body ||
+          'totalPrice' in body));
+
+    if (isBillingPatch) {
+      const targetCollection =
+        body.sourceType === 'quick_purchase' ? 'ck_quick_purchases' : 'ck_purchase_orders';
+      const billingPayload: Record<string, unknown> = {
+        updatedAt: new Date().toISOString(),
+      };
+      if ('isBillPaid' in body) billingPayload.isBillPaid = Boolean(body.isBillPaid);
+      if ('paymentStatus' in body) billingPayload.paymentStatus = body.paymentStatus;
+      if ('orderStatus' in body && body.sourceType !== 'quick_purchase') {
+        billingPayload.status = body.orderStatus;
+      }
+      if ('status' in body && body.sourceType !== 'quick_purchase') {
+        billingPayload.status = body.status;
+      }
+      if ('discountType' in body) billingPayload.discountType = body.discountType;
+      if ('discountValue' in body) billingPayload.discountValue = body.discountValue;
+      if ('discountReason' in body) billingPayload.discountReason = body.discountReason;
+      if ('discountedTotal' in body) billingPayload.discountedTotal = body.discountedTotal;
+      if ('totalPrice' in body) billingPayload.total = Number(body.totalPrice) || 0;
+      if (Array.isArray(body.items)) {
+        billingPayload.lines = body.items.map((it) => ({
+          sku: it.sku || '',
+          name: it.name || it.title || 'Item',
+          unit: it.unit || it.units || 'kg',
+          unitCost: Number(it.unitCost ?? it.price ?? 0),
+          qty: Number(it.quantity ?? 0),
+          orderedQty: Number(it.quantity ?? 0),
+          receivedQty: Number(it.quantity ?? 0),
+          acceptedQty: Number(it.quantity ?? 0),
+          expiryDate: '',
+        }));
+      }
+
+      const bFields: Record<string, FirestoreValue> = {};
+      const bMask: string[] = [];
+      for (const [k, v] of Object.entries(billingPayload)) {
+        bFields[k] = encodeFirestoreValue(v);
+        bMask.push(`updateMask.fieldPaths=${encodeURIComponent(k)}`);
+      }
+      const bRes = await fetch(
+        `${CK_FIRESTORE_BASE}/${targetCollection}/${encodeURIComponent(id)}?${bMask.join('&')}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fields: bFields }),
+        }
+      );
+      if (!bRes.ok) {
+        return NextResponse.json({ error: 'Failed to update vendor invoice' }, { status: bRes.status });
+      }
+      invalidateTrackingCache();
+      void recordAuditLog({
+        user: session.email,
+        userRole: session.role,
+        action: 'VENDOR_INVOICE_UPDATED',
+        module: 'Invoices',
+        entity: id,
+        entityId: id,
+        details: `Updated vendor invoice ${id} (${targetCollection})`,
+      });
+      return NextResponse.json({ ok: true, id });
+    }
 
     const now = new Date().toISOString();
     const updatePayload: Record<string, unknown> = {
@@ -127,5 +220,40 @@ export async function PATCH(
   } catch (err) {
     console.error('Error receiving PO:', err);
     return NextResponse.json({ error: 'Failed to receive PO' }, { status: 500 });
+  }
+}
+
+export async function DELETE(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const session = verifySessionToken(request.cookies.get(SESSION_COOKIE_NAME)?.value);
+  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  try {
+    const { id } = await context.params;
+    const sourceType = request.nextUrl.searchParams.get('sourceType');
+    const targetCollection =
+      sourceType === 'quick_purchase' ? 'ck_quick_purchases' : 'ck_purchase_orders';
+    const res = await fetch(`${CK_FIRESTORE_BASE}/${targetCollection}/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (!res.ok) {
+      return NextResponse.json({ error: 'Failed to delete vendor invoice' }, { status: res.status });
+    }
+    invalidateTrackingCache();
+    void recordAuditLog({
+      user: session.email,
+      userRole: session.role,
+      action: 'VENDOR_INVOICE_DELETED',
+      module: 'Invoices',
+      entity: id,
+      entityId: id,
+      details: `Deleted vendor invoice ${id} from ${targetCollection}`,
+    });
+    return NextResponse.json({ ok: true, id });
+  } catch (err) {
+    console.error('Error deleting vendor invoice:', err);
+    return NextResponse.json({ error: 'Failed to delete vendor invoice' }, { status: 500 });
   }
 }

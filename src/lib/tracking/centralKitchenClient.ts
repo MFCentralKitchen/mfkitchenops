@@ -689,22 +689,76 @@ export async function getTrackingSnapshot(
   };
 
   const poLotsByKey = new Map<string, InventoryBatchLot[]>();
+  const vendorPoInvoices: HounslowOrder[] = [];
   const sortedPoDocs = [...poDocs].sort((a, b) =>
     (str(a.receivedAt) || str(a.createdAt)).localeCompare(str(b.receivedAt) || str(b.createdAt))
   );
   for (const po of sortedPoDocs) {
-    if (str(po.status).toLowerCase() !== 'received') continue;
-    const day = (str(po.receivedAt) || str(po.createdAt)).slice(0, 10);
-    if (day < cutoffDate) continue;
+    if (str(po.createdAt).slice(0, 10) < cutoffDate && (str(po.receivedAt) || str(po.createdAt)).slice(0, 10) < cutoffDate) continue;
     const rName = str(po.restaurant, 'Restaurant');
     if (!matchesSelectedScopeName(rName)) continue;
-    const grnCode = str(po.grnNumber || po.poNumber || po.id);
+    const poDocId = str(po.id);
+    const poNum = str(po.poNumber || poDocId);
+    const grnCode = str(po.grnNumber || poNum);
     const vendorName = str(po.vendor, 'Supplier');
+    const poInvNo = str(po.invoiceNo);
+    const poStatus = str(po.status, 'pending').toLowerCase();
     const rawLines = Array.isArray(po.lines)
       ? (po.lines as Record<string, unknown>[])
       : Array.isArray(po.items)
         ? (po.items as Record<string, unknown>[])
         : [];
+    const poOrderLines: HounslowOrderLine[] = rawLines.map((l) => {
+      const q = num(l.acceptedQty ?? l.receivedQty ?? l.orderedQty);
+      const uCost = num(l.unitCost);
+      const lBatch = poStatus === 'received' && grnCode ? [grnCode] : [];
+      return {
+        sku: str(l.sku, poNum),
+        title: str(l.name, 'Item').trim(),
+        brand: vendorName,
+        units: str(l.unit, 'kg'),
+        price: uCost,
+        quantity: q,
+        lineTotal: Number((q * uCost).toFixed(2)),
+        ckMappedItemId: str(l.itemId) || undefined,
+        stockProcessed: poStatus === 'received',
+        batchCodes: lBatch,
+        hasDeficit: false,
+        batchAllocations: [],
+      };
+    });
+    const matchedRestId =
+      restaurants.find((r) => r.name.toLowerCase().includes(rName.toLowerCase()) || rName.toLowerCase().includes(r.name.toLowerCase()))?.id ??
+      scopeKey;
+    const poTotal = num(po.total) || Number(poOrderLines.reduce((s, l) => s + l.lineTotal, 0).toFixed(2));
+    vendorPoInvoices.push({
+      id: poNum,
+      sourceType: 'purchase_order',
+      sourceDocId: poDocId,
+      vendorName,
+      invoiceNo: poInvNo || poNum,
+      restaurantName: rName,
+      userId: matchedRestId,
+      createdAt: str(po.createdAt || po.receivedAt),
+      updatedAt: str(po.receivedAt || po.updatedAt),
+      orderStatus: poStatus,
+      paymentStatus: po.isBillPaid ? 'Paid' : str(po.paymentStatus, 'Pending'),
+      isBillPaid: Boolean(po.isBillPaid),
+      totalPrice: poTotal,
+      discountedTotal: po.discountedTotal != null ? num(po.discountedTotal) : undefined,
+      discountType: (str(po.discountType) as HounslowOrder['discountType']) || undefined,
+      discountValue: po.discountValue != null ? num(po.discountValue) : undefined,
+      discountReason: str(po.discountReason) || undefined,
+      tax: 0,
+      deliveryCharges: 0,
+      batchCodes: poStatus === 'received' && grnCode ? [grnCode] : [],
+      hasDeficit: false,
+      items: poOrderLines,
+    });
+
+    if (poStatus !== 'received') continue;
+    const day = (str(po.receivedAt) || str(po.createdAt)).slice(0, 10);
+    if (day < cutoffDate) continue;
     for (const l of rawLines) {
       const qty = num(l.acceptedQty ?? l.receivedQty ?? l.orderedQty);
       if (qty <= 0) continue;
@@ -763,6 +817,7 @@ export async function getTrackingSnapshot(
     }
   }
 
+  const vendorQpInvoices: HounslowOrder[] = [];
   const sortedQpDocs = [...qpDocs].sort((a, b) =>
     str(a.createdAt).localeCompare(str(b.createdAt))
   );
@@ -771,8 +826,56 @@ export async function getTrackingSnapshot(
     if (day < cutoffDate) continue;
     const rName = str(qp.restaurant, 'Restaurant');
     if (!matchesSelectedScopeName(rName)) continue;
-    const invCode = str(qp.invoiceNo || qp.id);
+    const qpDocId = str(qp.id);
+    const invCode = str(qp.invoiceNo || qpDocId);
+    const qpVendor = str(qp.vendor, `Quick Purchase (${str(qp.payment, 'Cash')})`);
     const rawLines = Array.isArray(qp.lines) ? (qp.lines as Record<string, unknown>[]) : [];
+    const qpOrderLines: HounslowOrderLine[] = rawLines.map((l) => {
+      const q = num(l.qty);
+      const uCost = num(l.unitCost);
+      return {
+        sku: str(l.sku, invCode),
+        title: str(l.name, 'Item').trim(),
+        brand: qpVendor,
+        units: str(l.unit, 'kg'),
+        price: uCost,
+        quantity: q,
+        lineTotal: Number((q * uCost).toFixed(2)),
+        ckMappedItemId: str(l.itemId) || undefined,
+        stockProcessed: true,
+        batchCodes: invCode ? [invCode] : [],
+        hasDeficit: false,
+        batchAllocations: [],
+      };
+    });
+    const matchedRestId =
+      restaurants.find((r) => r.name.toLowerCase().includes(rName.toLowerCase()) || rName.toLowerCase().includes(r.name.toLowerCase()))?.id ??
+      scopeKey;
+    const qpTotal = num(qp.total) || Number(qpOrderLines.reduce((s, l) => s + l.lineTotal, 0).toFixed(2));
+    const qpPaid = qp.isBillPaid !== undefined ? Boolean(qp.isBillPaid) : true;
+    vendorQpInvoices.push({
+      id: invCode,
+      sourceType: 'quick_purchase',
+      sourceDocId: qpDocId,
+      vendorName: qpVendor,
+      invoiceNo: invCode,
+      restaurantName: rName,
+      userId: matchedRestId,
+      createdAt: str(qp.createdAt),
+      orderStatus: 'received',
+      paymentStatus: qpPaid ? 'Paid' : 'Pending',
+      isBillPaid: qpPaid,
+      totalPrice: qpTotal,
+      discountedTotal: qp.discountedTotal != null ? num(qp.discountedTotal) : undefined,
+      discountType: (str(qp.discountType) as HounslowOrder['discountType']) || undefined,
+      discountValue: qp.discountValue != null ? num(qp.discountValue) : undefined,
+      discountReason: str(qp.discountReason) || undefined,
+      tax: 0,
+      deliveryCharges: 0,
+      batchCodes: invCode ? [invCode] : [],
+      hasDeficit: false,
+      items: qpOrderLines,
+    });
     for (const l of rawLines) {
       const qty = num(l.qty);
       if (qty <= 0) continue;
@@ -2085,6 +2188,19 @@ export async function getTrackingSnapshot(
       avgRecipeFoodCostPct,
     },
     orders,
+    vendorInvoices: [
+      ...orders.map(
+        (o): HounslowOrder => ({
+          ...o,
+          sourceType: 'app_order',
+          sourceDocId: o.id,
+          vendorName: 'Madras Flavours CK',
+          invoiceNo: o.id,
+        })
+      ),
+      ...vendorPoInvoices,
+      ...vendorQpInvoices,
+    ].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     batches,
     inventory,
     menuCatalog: storeItemDocs
