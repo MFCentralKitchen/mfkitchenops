@@ -305,45 +305,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     ): Promise<SessionUser> => {
       const trimmed = email.trim();
 
-      // Try server-side restaurant/CK credential verification first if not a superadmin email,
-      // or try Firebase Auth first for standard Firebase Auth accounts
-      if (trimmed.includes('@')) {
-        try {
-          await setPersistence(
-            auth,
-            rememberMe ? browserLocalPersistence : browserSessionPersistence
-          );
-          const cred = await signInWithEmailAndPassword(auth, trimmed, password);
-          const idToken = await cred.user.getIdToken();
-          await fetch('/api/auth/firebase-session', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ idToken, rememberMe }),
-          }).catch(() => {});
-          const resolved = await resolveFirebaseSessionUser(cred.user);
-          setUser(resolved);
-          if (resolved.restaurantId) {
-            setSelectedRestaurantIdState(resolved.restaurantId);
-          }
-          setReady(true);
-          return resolved;
-        } catch (fbErr) {
-          const code =
-            typeof fbErr === 'object' && fbErr !== null && 'code' in fbErr
-              ? String((fbErr as { code: unknown }).code)
-              : '';
-          // Fall through to Central Kitchen / Restaurant server login on credential mismatch
-          if (
-            code !== 'auth/invalid-credential' &&
-            code !== 'auth/user-not-found' &&
-            code !== 'auth/wrong-password' &&
-            code !== 'auth/configuration-not-found'
-          ) {
-            throw fbErr;
-          }
-        }
-      }
-
+      // 1. Check Central Kitchen / Restaurant Firestore accounts first (avoids Firebase rate-limits or Vercel domain blocks)
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -359,16 +321,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (body.requiresLocationPick && Array.isArray(body.choices) && body.choices.length > 0) {
         throw new LocationSelectionRequiredError(body.choices);
       }
-      if (!res.ok || !body.user) {
-        throw new Error(body.error || 'Invalid email or password.');
+      if (res.ok && body.user) {
+        setUser(body.user);
+        if (body.user.restaurantId) {
+          setSelectedRestaurantIdState(body.user.restaurantId);
+        }
+        setReady(true);
+        return body.user;
       }
 
-      setUser(body.user);
-      if (body.user.restaurantId) {
-        setSelectedRestaurantIdState(body.user.restaurantId);
+      // 2. Fallback to Firebase Auth (e.g. mfopssuperadmin@gmail.com)
+      if (trimmed.includes('@')) {
+        await setPersistence(
+          auth,
+          rememberMe ? browserLocalPersistence : browserSessionPersistence
+        );
+        const cred = await signInWithEmailAndPassword(auth, trimmed, password);
+        const idToken = await cred.user.getIdToken();
+        await fetch('/api/auth/firebase-session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken, rememberMe }),
+        }).catch(() => {});
+        const resolved = await resolveFirebaseSessionUser(cred.user);
+        setUser(resolved);
+        if (resolved.restaurantId) {
+          setSelectedRestaurantIdState(resolved.restaurantId);
+        }
+        setReady(true);
+        return resolved;
       }
-      setReady(true);
-      return body.user;
+
+      throw new Error(body.error || 'Invalid email or password.');
     },
     []
   );
