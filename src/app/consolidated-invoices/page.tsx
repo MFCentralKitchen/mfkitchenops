@@ -34,8 +34,9 @@ function calcDiscounted(total: number, type: 'none' | 'percent' | 'fixed', value
 }
 
 export default function ConsolidatedInvoicesPage() {
-  const { selectedRestaurantId, setSelectedRestaurantId, lockedRestaurant } = useAuth();
+  const { user, selectedRestaurantId, setSelectedRestaurantId, lockedRestaurant } = useAuth();
   const { data, loading, error, refresh } = useHounslowTracking();
+  const canEdit = user?.roleKey === 'superadmin';
 
   const now = new Date();
   const defaultMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -364,17 +365,19 @@ export default function ConsolidatedInvoicesPage() {
             <option value="unpaid">Pending Payment Only</option>
           </select>
 
-          <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
-            <input
-              type="checkbox"
-              checked={showDiscountCols}
-              onChange={(e) => setShowDiscountCols(e.target.checked)}
-            />
-            Show Discount Editor
-          </label>
+          {canEdit && (
+            <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showDiscountCols}
+                onChange={(e) => setShowDiscountCols(e.target.checked)}
+              />
+              Show Discount Editor
+            </label>
+          )}
         </div>
 
-        {!isAllRestaurants && filteredOrders.length > 0 && (
+        {canEdit && !isAllRestaurants && filteredOrders.length > 0 && (
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -549,7 +552,7 @@ export default function ConsolidatedInvoicesPage() {
                 <th>Restaurant</th>
                 <th>Date</th>
                 <th>Gross</th>
-                {showDiscountCols && (
+                {canEdit && showDiscountCols && (
                   <>
                     <th>Disc. Type</th>
                     <th>Value</th>
@@ -564,13 +567,13 @@ export default function ConsolidatedInvoicesPage() {
             <tbody>
               {loading && orders.length === 0 ? (
                 <tr>
-                  <td colSpan={showDiscountCols ? 11 : 8} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
+                  <td colSpan={canEdit && showDiscountCols ? 11 : 8} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
                     Loading statement invoices…
                   </td>
                 </tr>
               ) : filteredOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={showDiscountCols ? 11 : 8} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
+                  <td colSpan={canEdit && showDiscountCols ? 11 : 8} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
                     No invoices in this period.
                   </td>
                 </tr>
@@ -598,7 +601,7 @@ export default function ConsolidatedInvoicesPage() {
                         <td style={{ fontWeight: 500 }}>{inv.restaurantName}</td>
                         <td style={{ color: 'var(--muted-foreground)' }}>{inv.createdAt.slice(0, 10)}</td>
                         <td>£{inv.totalPrice.toFixed(2)}</td>
-                        {showDiscountCols && (
+                        {canEdit && showDiscountCols && (
                           <>
                             <td>
                               <select
@@ -665,7 +668,7 @@ export default function ConsolidatedInvoicesPage() {
                         </td>
                         <td>
                           <div className="flex items-center gap-1">
-                            {showDiscountCols && (
+                            {canEdit && showDiscountCols && (
                               <button
                                 type="button"
                                 disabled={savingId === inv.id}
@@ -689,7 +692,7 @@ export default function ConsolidatedInvoicesPage() {
                       </tr>
                       {expanded && (
                         <tr>
-                          <td colSpan={showDiscountCols ? 11 : 8} style={{ background: 'var(--background)', padding: 16 }}>
+                          <td colSpan={canEdit && showDiscountCols ? 11 : 8} style={{ background: 'var(--background)', padding: 16 }}>
                             <table className="data-table">
                               <thead>
                                 <tr>

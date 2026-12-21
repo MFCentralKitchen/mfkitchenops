@@ -17,6 +17,7 @@ import {
   Plus,
   Save,
   ArrowUpDown,
+  Eye,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import StatusBadge from '@/components/ui/StatusBadge';
@@ -45,7 +46,8 @@ function calcDiscounted(total: number, type: 'none' | 'percent' | 'fixed', value
 export default function InvoicesPage() {
   const { user } = useAuth();
   const { data, loading, error, refresh } = useHounslowTracking();
-  const canDelete = user?.roleKey !== 'restaurant_manager';
+  const canEdit = user?.roleKey === 'superadmin';
+  const canDelete = canEdit;
 
   const [search, setSearch] = useState('');
   const [vendorFilter, setVendorFilter] = useState('All');
@@ -517,45 +519,62 @@ export default function InvoicesPage() {
                         )}
                       </td>
                       <td>
-                        <select
-                          className="input-field"
-                          style={{ width: 120, padding: '4px 8px', fontSize: 12 }}
-                          value={inv.orderStatus.toLowerCase()}
-                          disabled={busy}
-                          onChange={(e) =>
-                            void patchInvoice(
-                              inv,
-                              { orderStatus: e.target.value },
-                              `Order ${inv.id} marked ${e.target.value}`
-                            )
-                          }
-                        >
-                          {ORDER_STATUSES.map((s) => (
-                            <option key={s} value={s}>{s.charAt(0).toUpperCase() + s.slice(1)}</option>
-                          ))}
-                        </select>
+                        {canEdit ? (
+                          <select
+                            className="input-field"
+                            style={{ width: 120, padding: '4px 8px', fontSize: 12 }}
+                            value={inv.orderStatus.toLowerCase()}
+                            disabled={busy}
+                            onChange={(e) =>
+                              void patchInvoice(
+                                inv,
+                                { orderStatus: e.target.value },
+                                `Order ${inv.id} marked ${e.target.value}`
+                              )
+                            }
+                          >
+                            {ORDER_STATUSES.map((s) => (
+                              <option key={s} value={s}>{s.charAt(0).toUpperCase() + s.slice(1)}</option>
+                            ))}
+                          </select>
+                        ) : (
+                          <StatusBadge variant={mapStatusVariant(inv.orderStatus)} label={inv.orderStatus} dot />
+                        )}
                       </td>
                       <td>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() =>
-                            void patchInvoice(
-                              inv,
-                              { isBillPaid: !inv.isBillPaid, paymentStatus: !inv.isBillPaid ? 'Paid' : 'Pending' },
-                              `Invoice ${inv.id} marked ${!inv.isBillPaid ? 'Paid' : 'Pending'}`
-                            )
-                          }
-                          className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold cursor-pointer border-0"
-                          style={{
-                            background: inv.isBillPaid ? '#DCFCE7' : '#FEF3C7',
-                            color: inv.isBillPaid ? '#166534' : '#92400E',
-                          }}
-                          title="Click to toggle Paid / Pending"
-                        >
-                          {inv.isBillPaid ? <CheckCircle size={11} /> : <Clock size={11} />}
-                          {inv.isBillPaid ? 'Paid' : 'Pending'}
-                        </button>
+                        {canEdit ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              void patchInvoice(
+                                inv,
+                                { isBillPaid: !inv.isBillPaid, paymentStatus: !inv.isBillPaid ? 'Paid' : 'Pending' },
+                                `Invoice ${inv.id} marked ${!inv.isBillPaid ? 'Paid' : 'Pending'}`
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold cursor-pointer border-0"
+                            style={{
+                              background: inv.isBillPaid ? '#DCFCE7' : '#FEF3C7',
+                              color: inv.isBillPaid ? '#166534' : '#92400E',
+                            }}
+                            title="Click to toggle Paid / Pending"
+                          >
+                            {inv.isBillPaid ? <CheckCircle size={11} /> : <Clock size={11} />}
+                            {inv.isBillPaid ? 'Paid' : 'Pending'}
+                          </button>
+                        ) : (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold"
+                            style={{
+                              background: inv.isBillPaid ? '#DCFCE7' : '#FEF3C7',
+                              color: inv.isBillPaid ? '#166534' : '#92400E',
+                            }}
+                          >
+                            {inv.isBillPaid ? <CheckCircle size={11} /> : <Clock size={11} />}
+                            {inv.isBillPaid ? 'Paid' : 'Pending'}
+                          </span>
+                        )}
                       </td>
                       <td>
                         <div className="flex items-center gap-1">
@@ -565,7 +584,7 @@ export default function InvoicesPage() {
                             style={{ padding: '4px 8px', fontSize: 12 }}
                             onClick={() => openModal(inv)}
                           >
-                            <Edit3 size={12} /> Edit
+                            {canEdit ? <><Edit3 size={12} /> Edit</> : <><Eye size={12} /> View</>}
                           </button>
                           {canDelete && (
                             <button
@@ -634,6 +653,7 @@ export default function InvoicesPage() {
                 <label className="label-text block mb-1">Order Status</label>
                 <select
                   className="input-field"
+                  disabled={!canEdit}
                   value={editOrderStatus}
                   onChange={(e) => setEditOrderStatus(e.target.value)}
                 >
@@ -646,6 +666,7 @@ export default function InvoicesPage() {
                 <label className="label-text block mb-1">Payment Status</label>
                 <select
                   className="input-field"
+                  disabled={!canEdit}
                   value={editPaid ? 'paid' : 'pending'}
                   onChange={(e) => setEditPaid(e.target.value === 'paid')}
                 >
@@ -657,6 +678,7 @@ export default function InvoicesPage() {
                 <label className="label-text block mb-1">Discount Type</label>
                 <select
                   className="input-field"
+                  disabled={!canEdit}
                   value={editDiscountType}
                   onChange={(e) => setEditDiscountType(e.target.value as 'none' | 'percent' | 'fixed')}
                 >
@@ -673,7 +695,7 @@ export default function InvoicesPage() {
                   type="number"
                   min={0}
                   step={0.1}
-                  disabled={editDiscountType === 'none'}
+                  disabled={!canEdit || editDiscountType === 'none'}
                   className="input-field"
                   value={editDiscountValue}
                   onChange={(e) => setEditDiscountValue(e.target.value)}
@@ -683,7 +705,7 @@ export default function InvoicesPage() {
                 <label className="label-text block mb-1">Discount Reason</label>
                 <input
                   className="input-field"
-                  disabled={editDiscountType === 'none'}
+                  disabled={!canEdit || editDiscountType === 'none'}
                   placeholder="Optional reason..."
                   value={editDiscountReason}
                   onChange={(e) => setEditDiscountReason(e.target.value)}
@@ -691,34 +713,36 @@ export default function InvoicesPage() {
               </div>
             </div>
 
-            {/* Editable Line Items */}
+            {/* Line Items */}
             <div className="flex items-center justify-between mb-2">
               <h3 style={{ fontSize: 13.5, fontWeight: 700 }}>
                 Invoice Items ({editItems.length})
               </h3>
-              <button
-                type="button"
-                className="btn-secondary"
-                style={{ padding: '5px 10px', fontSize: 12 }}
-                onClick={() =>
-                  setEditItems((prev) => [
-                    ...prev,
-                    {
-                      title: 'New Item',
-                      brand: 'Madras Flavours',
-                      units: 'kg',
-                      price: 0,
-                      quantity: 1,
-                      lineTotal: 0,
-                      stockProcessed: false,
-                      batchCodes: [],
-                      batchAllocations: [],
-                    },
-                  ])
-                }
-              >
-                <Plus size={13} /> Add Line Item
-              </button>
+              {canEdit && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ padding: '5px 10px', fontSize: 12 }}
+                  onClick={() =>
+                    setEditItems((prev) => [
+                      ...prev,
+                      {
+                        title: 'New Item',
+                        brand: 'Madras Flavours',
+                        units: 'kg',
+                        price: 0,
+                        quantity: 1,
+                        lineTotal: 0,
+                        stockProcessed: false,
+                        batchCodes: [],
+                        batchAllocations: [],
+                      },
+                    ])
+                  }
+                >
+                  <Plus size={13} /> Add Line Item
+                </button>
+              )}
             </div>
 
             <div className="overflow-x-auto mb-5 border rounded-lg" style={{ borderColor: 'var(--border)' }}>
@@ -731,7 +755,7 @@ export default function InvoicesPage() {
                     <th>Unit Price (£)</th>
                     <th>Batch Codes</th>
                     <th>Line Total</th>
-                    <th></th>
+                    {canEdit && <th></th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -740,75 +764,91 @@ export default function InvoicesPage() {
                     return (
                       <tr key={`${modalInvoice.id}-edit-${idx}`}>
                         <td>
-                          <input
-                            className="input-field"
-                            style={{ minWidth: 165, padding: '6px 8px', fontSize: 12.5 }}
-                            value={line.title}
-                            onChange={(e) => {
-                              const next = [...editItems];
-                              next[idx] = { ...line, title: e.target.value };
-                              setEditItems(next);
-                            }}
-                          />
+                          {canEdit ? (
+                            <input
+                              className="input-field"
+                              style={{ minWidth: 165, padding: '6px 8px', fontSize: 12.5 }}
+                              value={line.title}
+                              onChange={(e) => {
+                                const next = [...editItems];
+                                next[idx] = { ...line, title: e.target.value };
+                                setEditItems(next);
+                              }}
+                            />
+                          ) : (
+                            <span style={{ fontSize: 12.5, fontWeight: 600 }}>{line.title}</span>
+                          )}
                         </td>
                         <td>
-                          <input
-                            type="number"
-                            min={0}
-                            step={0.1}
-                            className="input-field"
-                            style={{ width: 80, padding: '6px 8px', fontSize: 12.5 }}
-                            value={line.quantity}
-                            onChange={(e) => {
-                              const next = [...editItems];
-                              next[idx] = { ...line, quantity: Number(e.target.value) };
-                              setEditItems(next);
-                            }}
-                          />
+                          {canEdit ? (
+                            <input
+                              type="number"
+                              min={0}
+                              step={0.1}
+                              className="input-field"
+                              style={{ width: 80, padding: '6px 8px', fontSize: 12.5 }}
+                              value={line.quantity}
+                              onChange={(e) => {
+                                const next = [...editItems];
+                                next[idx] = { ...line, quantity: Number(e.target.value) };
+                                setEditItems(next);
+                              }}
+                            />
+                          ) : (
+                            <span style={{ fontSize: 12.5 }}>{line.quantity}</span>
+                          )}
                         </td>
                         <td>
-                          <select
-                            className="input-field"
-                            style={{ width: 105, padding: '6px 8px', fontSize: 12.5 }}
-                            value={UNIT_CHOICES.includes(line.units) ? line.units : 'Other'}
-                            onChange={(e) => {
-                              const nextUnit = e.target.value;
-                              const mult = inferPackMultiplierBase(line.title, line.units, 'kg');
-                              const pricing = calculateUnitPricing({
-                                primaryPrice: Number(line.price) || 0,
-                                primaryUnit: line.units || 'kg',
-                                selectedQty: 1,
-                                selectedUnit: nextUnit,
-                                packMultiplierBase: mult,
-                                baseUnitType: nextUnit.toLowerCase() === 'l' || nextUnit.toLowerCase() === 'ml' ? 'l' : 'kg',
-                              });
-                              const next = [...editItems];
-                              next[idx] = { ...line, units: nextUnit, price: Number(pricing.unitPriceInSelected.toFixed(4)) };
-                              setEditItems(next);
-                            }}
-                          >
-                            {!UNIT_CHOICES.includes(line.units) && (
-                              <option value="Other">{line.units}</option>
-                            )}
-                            {UNIT_CHOICES.map((u) => (
-                              <option key={u} value={u}>{u}</option>
-                            ))}
-                          </select>
+                          {canEdit ? (
+                            <select
+                              className="input-field"
+                              style={{ width: 105, padding: '6px 8px', fontSize: 12.5 }}
+                              value={UNIT_CHOICES.includes(line.units) ? line.units : 'Other'}
+                              onChange={(e) => {
+                                const nextUnit = e.target.value;
+                                const mult = inferPackMultiplierBase(line.title, line.units, 'kg');
+                                const pricing = calculateUnitPricing({
+                                  primaryPrice: Number(line.price) || 0,
+                                  primaryUnit: line.units || 'kg',
+                                  selectedQty: 1,
+                                  selectedUnit: nextUnit,
+                                  packMultiplierBase: mult,
+                                  baseUnitType: nextUnit.toLowerCase() === 'l' || nextUnit.toLowerCase() === 'ml' ? 'l' : 'kg',
+                                });
+                                const next = [...editItems];
+                                next[idx] = { ...line, units: nextUnit, price: Number(pricing.unitPriceInSelected.toFixed(4)) };
+                                setEditItems(next);
+                              }}
+                            >
+                              {!UNIT_CHOICES.includes(line.units) && (
+                                <option value="Other">{line.units}</option>
+                              )}
+                              {UNIT_CHOICES.map((u) => (
+                                <option key={u} value={u}>{u}</option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span style={{ fontSize: 12.5 }}>{line.units}</span>
+                          )}
                         </td>
                         <td>
-                          <input
-                            type="number"
-                            min={0}
-                            step={0.01}
-                            className="input-field"
-                            style={{ width: 90, padding: '6px 8px', fontSize: 12.5 }}
-                            value={line.price}
-                            onChange={(e) => {
-                              const next = [...editItems];
-                              next[idx] = { ...line, price: Number(e.target.value) };
-                              setEditItems(next);
-                            }}
-                          />
+                          {canEdit ? (
+                            <input
+                              type="number"
+                              min={0}
+                              step={0.01}
+                              className="input-field"
+                              style={{ width: 90, padding: '6px 8px', fontSize: 12.5 }}
+                              value={line.price}
+                              onChange={(e) => {
+                                const next = [...editItems];
+                                next[idx] = { ...line, price: Number(e.target.value) };
+                                setEditItems(next);
+                              }}
+                            />
+                          ) : (
+                            <span style={{ fontSize: 12.5 }}>£{Number(line.price).toFixed(2)}</span>
+                          )}
                         </td>
                         <td>
                           <div className="flex flex-wrap gap-1">
@@ -829,16 +869,18 @@ export default function InvoicesPage() {
                           </div>
                         </td>
                         <td style={{ fontWeight: 700 }}>£{lineTotal.toFixed(2)}</td>
-                        <td>
-                          <button
-                            type="button"
-                            className="btn-ghost"
-                            style={{ padding: 5, color: '#991B1B' }}
-                            onClick={() => setEditItems((prev) => prev.filter((_, i) => i !== idx))}
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </td>
+                        {canEdit && (
+                          <td>
+                            <button
+                              type="button"
+                              className="btn-ghost"
+                              style={{ padding: 5, color: '#991B1B' }}
+                              onClick={() => setEditItems((prev) => prev.filter((_, i) => i !== idx))}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -861,11 +903,13 @@ export default function InvoicesPage() {
               </div>
               <div className="flex gap-2">
                 <button type="button" className="btn-secondary" onClick={() => setModalInvoice(null)}>
-                  Cancel
+                  {canEdit ? 'Cancel' : 'Close'}
                 </button>
-                <button type="button" className="btn-primary" disabled={savingModal} onClick={() => void handleSaveModal()}>
-                  <Save size={14} /> {savingModal ? 'Saving…' : 'Save Changes'}
-                </button>
+                {canEdit && (
+                  <button type="button" className="btn-primary" disabled={savingModal} onClick={() => void handleSaveModal()}>
+                    <Save size={14} /> {savingModal ? 'Saving…' : 'Save Changes'}
+                  </button>
+                )}
               </div>
             </div>
           </div>

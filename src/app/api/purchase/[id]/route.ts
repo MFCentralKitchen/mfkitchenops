@@ -73,6 +73,12 @@ export async function PATCH(
           'totalPrice' in body));
 
     if (isBillingPatch) {
+      if (session.roleKey !== 'superadmin') {
+        return NextResponse.json(
+          { error: 'Only Super Admin can edit invoice payments or discounts' },
+          { status: 403 }
+        );
+      }
       const targetCollection =
         body.sourceType === 'quick_purchase' ? 'ck_quick_purchases' : 'ck_purchase_orders';
       const billingPayload: Record<string, unknown> = {
@@ -229,6 +235,9 @@ export async function DELETE(
 ) {
   const session = verifySessionToken(request.cookies.get(SESSION_COOKIE_NAME)?.value);
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  if (session.roleKey !== 'superadmin') {
+    return NextResponse.json({ error: 'Only Super Admin can delete invoices' }, { status: 403 });
+  }
 
   try {
     const { id } = await context.params;

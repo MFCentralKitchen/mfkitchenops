@@ -22,6 +22,23 @@ export async function PATCH(
     const { id } = await context.params;
     const body = (await request.json()) as Record<string, unknown>;
 
+    const isBillingOrItemEdit =
+      'items' in body ||
+      'totalPrice' in body ||
+      'isBillPaid' in body ||
+      'paymentStatus' in body ||
+      'discountType' in body ||
+      'discountValue' in body ||
+      'discountReason' in body ||
+      'discountedTotal' in body;
+
+    if (isBillingOrItemEdit && session.roleKey !== 'superadmin') {
+      return NextResponse.json(
+        { error: 'Only Super Admin can edit invoice amounts, payments, or discounts' },
+        { status: 403 }
+      );
+    }
+
     let allocatedBatchesCount = 0;
     if (['accepted', 'shipped', 'delivered', 'received'].includes(String(body.orderStatus ?? '').toLowerCase())) {
       const alloc = await allocateOrderAcceptFefo(id, body.items);
@@ -108,8 +125,8 @@ export async function DELETE(
   if (!session) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (session.roleKey === 'restaurant_manager') {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  if (session.roleKey !== 'superadmin') {
+    return NextResponse.json({ error: 'Only Super Admin can delete invoices' }, { status: 403 });
   }
 
   try {
