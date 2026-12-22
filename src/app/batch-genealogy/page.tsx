@@ -188,7 +188,7 @@ function BatchGenealogyInner() {
             <div className="overflow-y-auto" style={{ maxHeight: 620 }}>
               {loading && batches.length === 0 ? (
                 <div className="p-6 text-center" style={{ fontSize: 13, color: 'var(--muted-foreground)' }}>
-                  Loading Central Kitchen &amp; Hounslow batches…
+                  Loading Central Kitchen &amp; {data?.restaurant?.name ?? 'restaurant'} batches…
                 </div>
               ) : filtered.length === 0 ? (
                 <div className="p-6 text-center" style={{ fontSize: 13, color: 'var(--muted-foreground)' }}>
@@ -235,7 +235,7 @@ function BatchGenealogyInner() {
                       </div>
                       <div className="flex items-center justify-between mt-1.5 gap-2">
                         <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>
-                          {b.date} · {b.hounslowOrders.length} Hounslow orders
+                          {b.date} · {b.hounslowOrders.length} orders
                         </span>
                         <span
                           style={{
@@ -319,13 +319,17 @@ function BatchGenealogyInner() {
                   </div>
                 </div>
                 <div className="p-3 rounded" style={{ background: 'var(--background)' }}>
-                  <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Allocated to Hounslow</div>
+                  <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>
+                    Allocated to {data?.restaurant?.name ?? 'Restaurant'}
+                  </div>
                   <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--primary)' }}>
                     {selectedBatch.qtyAllocatedToHounslow} units
                   </div>
                 </div>
                 <div className="p-3 rounded" style={{ background: 'var(--background)' }}>
-                  <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Hounslow Waste Events</div>
+                  <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>
+                    {data?.restaurant?.name ?? 'Restaurant'} Waste Events
+                  </div>
                   <div style={{ fontSize: 16, fontWeight: 700, color: selectedBatch.hounslowWaste.length > 0 ? '#991B1B' : 'var(--foreground)' }}>
                     {selectedBatch.hounslowWaste.length}
                   </div>
@@ -335,7 +339,7 @@ function BatchGenealogyInner() {
               {selectedBatch.hounslowOrders.length > 0 && (
                 <div className="mb-2">
                   <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--muted-foreground)', marginBottom: 6 }}>
-                    Hounslow Orders Using Batch {selectedBatch.batchCode}
+                    {data?.restaurant?.name ?? 'Restaurant'} Orders Using Batch {selectedBatch.batchCode}
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {selectedBatch.hounslowOrders.map((ord, idx) => (

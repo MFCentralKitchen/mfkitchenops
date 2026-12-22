@@ -302,7 +302,10 @@ export default function EPOSOrdersContent() {
         {/* Live Feed */}
         {showStream && (
           <div className="xl:col-span-1">
-            <EPOSLiveStream events={data?.activityFeed ?? []} />
+            <EPOSLiveStream
+              events={data?.activityFeed ?? []}
+              restaurantName={data?.restaurant?.name}
+            />
           </div>
         )}
       </div>

@@ -32,7 +32,7 @@ export default function GoodsReceivedContent() {
         <div>
           <h1 className="page-title">Goods Received &amp; Raw Batches (Type 2)</h1>
           <p style={{ fontSize: 13.5, color: 'var(--muted-foreground)', marginTop: 3 }}>
-            Live raw-material &amp; supplier GRN intake batches feeding Central Kitchen production &amp; Hounslow orders
+            Live raw-material &amp; supplier GRN intake batches feeding Central Kitchen production &amp; {data?.restaurant?.name ?? 'restaurant'} orders
           </p>
         </div>
         <button className="btn-secondary" style={{ padding: '8px 12px' }} onClick={() => void refresh()}>
@@ -52,7 +52,7 @@ export default function GoodsReceivedContent() {
           </p>
         </div>
         <div className="metric-card">
-          <p className="label-text">Direct Hounslow Orders Linked</p>
+          <p className="label-text">Direct {data?.restaurant?.name ?? 'Restaurant'} Orders Linked</p>
           <p className="metric-value" style={{ color: 'var(--primary)' }}>
             {rawGrns.filter((g) => g.hounslowOrders.length > 0).length}
           </p>

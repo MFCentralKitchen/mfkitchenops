@@ -41,7 +41,7 @@ export default function FoodCostTrendChart() {
   if (trend.length === 0) {
     return (
       <div className="flex items-center justify-center h-[240px]" style={{ fontSize: 13, color: 'var(--muted-foreground)' }}>
-        Loading Hounslow order trend…
+        Loading {data?.restaurant?.name ?? 'restaurant'} order trend…
       </div>
     );
   }

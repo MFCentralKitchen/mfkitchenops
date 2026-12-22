@@ -190,7 +190,7 @@ export default function WastagePage() {
               {loading && wastageData.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
-                    Loading Hounslow wastage records…
+                    Loading {data?.restaurant?.name ?? 'restaurant'} wastage records…
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (

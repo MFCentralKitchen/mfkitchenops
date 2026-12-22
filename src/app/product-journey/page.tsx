@@ -114,7 +114,7 @@ function ProductJourneyInner() {
             <div className="overflow-y-auto" style={{ maxHeight: 620 }}>
               {loading && journeys.length === 0 ? (
                 <div className="p-6 text-center" style={{ fontSize: 13, color: 'var(--muted-foreground)' }}>
-                  Loading Hounslow product journeys…
+                  Loading {data?.restaurant?.name ?? 'restaurant'} product journeys…
                 </div>
               ) : filtered.length === 0 ? (
                 <div className="p-6 text-center" style={{ fontSize: 13, color: 'var(--muted-foreground)' }}>

@@ -33,7 +33,7 @@ export default function LiveActivityFeed() {
       <div className="space-y-2.5 overflow-y-auto" style={{ maxHeight: 330 }}>
         {loading && events.length === 0 ? (
           <p className="text-sm py-8 text-center" style={{ color: 'var(--muted-foreground)' }}>
-            Loading Hounslow activity…
+            Loading {data?.restaurant?.name ?? 'restaurant'} activity…
           </p>
         ) : events.length === 0 ? (
           <p className="text-sm py-8 text-center" style={{ color: 'var(--muted-foreground)' }}>

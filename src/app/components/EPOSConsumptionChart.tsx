@@ -25,7 +25,7 @@ export default function EPOSConsumptionChart() {
   if (topItems.length === 0) {
     return (
       <div className="flex items-center justify-center h-[240px]" style={{ fontSize: 13, color: 'var(--muted-foreground)' }}>
-        Loading top Hounslow items…
+        Loading top {data?.restaurant?.name ?? 'restaurant'} items…
       </div>
     );
   }

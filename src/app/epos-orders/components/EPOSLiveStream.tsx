@@ -7,6 +7,7 @@ import { HounslowActivityEvent } from '@/lib/tracking/types';
 
 interface EPOSLiveStreamProps {
   events: HounslowActivityEvent[];
+  restaurantName?: string;
 }
 
 const styleByType: Record<HounslowActivityEvent['type'], { icon: React.ReactNode; color: string; bg: string }> = {
@@ -17,7 +18,7 @@ const styleByType: Record<HounslowActivityEvent['type'], { icon: React.ReactNode
   deficit: { icon: <AlertTriangle size={12} />, color: '#991B1B', bg: '#FEE2E2' },
 };
 
-export default function EPOSLiveStream({ events }: EPOSLiveStreamProps) {
+export default function EPOSLiveStream({ events, restaurantName }: EPOSLiveStreamProps) {
   return (
     <div className="card-elevated flex flex-col" style={{ height: 'fit-content', maxHeight: 680 }}>
       <div
@@ -26,7 +27,7 @@ export default function EPOSLiveStream({ events }: EPOSLiveStreamProps) {
       >
         <div className="flex items-center gap-2">
           <span className="font-semibold" style={{ fontSize: 13.5, color: 'var(--foreground)' }}>
-            Hounslow Batch Activity
+            {restaurantName ? `${restaurantName} Batch Activity` : 'Live Batch Activity'}
           </span>
           <span className="live-pulse" />
         </div>
