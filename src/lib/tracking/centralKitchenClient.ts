@@ -2181,6 +2181,7 @@ export async function getTrackingSnapshot(
       id,
       recipeCode: str(r.recipeCode, 'REC'),
       menuItem: name,
+      description: str(r.description) || undefined,
       category: str(r.category, 'Central Kitchen'),
       yieldQty,
       yieldUnit,

@@ -257,6 +257,7 @@ export interface HounslowRecipeCostRow {
   id: string;
   recipeCode: string;
   menuItem: string;
+  description?: string;
   category: string;
   yieldQty: number;
   yieldUnit: string;

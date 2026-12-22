@@ -21,6 +21,11 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useHounslowTracking, clearTrackingClientCache } from '@/lib/tracking/useHounslowTracking';
 import { HounslowRecipeCostRow, RecipeComponentCost } from '@/lib/tracking/types';
 import {
+  MADRAS_FLAVOURS_MENU,
+  MENU_CATEGORIES_ORDER,
+  MenuAllergen,
+} from '@/lib/tracking/menuCatalogueData';
+import {
   PrepBatchEvent,
   PrepProductionBatch,
   PreparationMaster,
@@ -63,6 +68,7 @@ interface RecipeEditorDraft {
   id: string;
   isNew: boolean;
   menuItem: string;
+  description: string;
   recipeCode: string;
   category: string;
   yieldQty: number;
@@ -73,6 +79,21 @@ interface RecipeEditorDraft {
   selectedQty: number;
   components: EditableIngredientDraft[];
 }
+
+type EnrichedRecipeRow = HounslowRecipeCostRow & {
+  menuNumber?: number;
+  allergens?: MenuAllergen[];
+  slowCooking?: boolean;
+  isMenuDefault?: boolean;
+};
+
+const ALLERGEN_STYLE: Record<MenuAllergen, { label: string; bg: string; fg: string }> = {
+  G: { label: 'Gluten', bg: '#DCFCE7', fg: '#166534' },
+  D: { label: 'Dairy', bg: '#DBEAFE', fg: '#1E40AF' },
+  N: { label: 'Nuts', bg: '#FEF3C7', fg: '#92400E' },
+  M: { label: 'Mustard', bg: '#FFEDD5', fg: '#9A3412' },
+  S: { label: 'Soya', bg: '#F3E8FF', fg: '#6B21A8' },
+};
 
 function fmtCost(n: number): string {
   if (n > 0 && n < 0.01) return n.toFixed(4);
@@ -193,6 +214,7 @@ function buildRecipeRowFromDraft(draft: RecipeEditorDraft, existing?: HounslowRe
     id: draft.id,
     recipeCode: draft.recipeCode.trim() || 'REC',
     menuItem: draft.menuItem.trim() || 'New Recipe',
+    description: draft.description.trim() || undefined,
     category: draft.category.trim() || 'Central Kitchen',
     yieldQty: safeYield,
     yieldUnit: draft.yieldUnit || 'kg',
@@ -324,9 +346,9 @@ export default function RecipeCostingPage() {
     return list.sort((a, b) => a.name.localeCompare(b.name));
   }, [bulkPreps, bulkBatches, bulkEvents, currentInventory]);
 
-  const recipeData = useMemo(() => {
+  const recipeData = useMemo<EnrichedRecipeRow[]>(() => {
     const raw = data?.recipes ?? [];
-    return raw.map((r) => {
+    const savedRows: EnrichedRecipeRow[] = raw.map((r) => {
       const components = r.components.map((c) => {
         const bulkMatch = preparedBulkInventory.find(
           (b) =>
@@ -356,33 +378,104 @@ export default function RecipeCostingPage() {
       ).filter((code) => code && !code.startsWith('DEFICIT-'));
       return { ...r, components, batchCodes };
     });
+
+    // Merge saved restaurant overrides with the full Madras Flavours categorized menu
+    const usedSavedIds = new Set<string>();
+    const menuRows: EnrichedRecipeRow[] = MADRAS_FLAVOURS_MENU.map((m) => {
+      const matched = savedRows.find(
+        (s) =>
+          !usedSavedIds.has(s.id) &&
+          (s.recipeCode.toUpperCase() === m.code.toUpperCase() ||
+            s.menuItem.trim().toLowerCase() === m.name.trim().toLowerCase())
+      );
+      if (matched) {
+        usedSavedIds.add(matched.id);
+        return {
+          ...matched,
+          description: matched.description || m.description,
+          menuNumber: m.menuNumber,
+          allergens: m.allergens,
+          slowCooking: m.slowCooking,
+          isMenuDefault: false,
+        };
+      }
+      return {
+        id: `menu-default-${m.code}`,
+        recipeCode: m.code,
+        menuItem: m.name,
+        description: m.description,
+        category: m.category,
+        yieldQty: 1,
+        yieldUnit: m.defaultUnit || 'pcs',
+        sellingPrice: m.price,
+        manualActualPrice: null,
+        ingredientCostTotal: 0,
+        costPerUnit: 0,
+        grossProfitPerUnit: m.price,
+        grossMarginPct: 0,
+        foodCostPct: 0,
+        hounslowSoldQty: 0,
+        hounslowTotalSales: 0,
+        hounslowTotalCost: 0,
+        batchCodes: [],
+        isActive: true,
+        isCustom: false,
+        components: [],
+        menuNumber: m.menuNumber,
+        allergens: m.allergens,
+        slowCooking: m.slowCooking,
+        isMenuDefault: true,
+      };
+    });
+
+    const extraCustom = savedRows.filter((s) => !usedSavedIds.has(s.id));
+    return [...extraCustom, ...menuRows];
   }, [data?.recipes, preparedBulkInventory, currentInventory]);
 
-  const categories = useMemo(
-    () => ['All', ...Array.from(new Set(recipeData.map((r) => r.category)))],
-    [recipeData]
-  );
+  const categories = useMemo(() => {
+    const present = Array.from(new Set(recipeData.map((r) => r.category)));
+    const ordered = [
+      ...MENU_CATEGORIES_ORDER.filter((c) => present.includes(c)),
+      ...present.filter((c) => !MENU_CATEGORIES_ORDER.includes(c)),
+    ];
+    return ['All', ...ordered];
+  }, [recipeData]);
+
+  const categoryCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const r of recipeData) {
+      map.set(r.category, (map.get(r.category) ?? 0) + 1);
+    }
+    return map;
+  }, [recipeData]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return recipeData.filter((r) => {
+      const numStr = r.menuNumber !== undefined ? String(r.menuNumber).padStart(2, '0') : '';
       const matchSearch =
         !q ||
         r.menuItem.toLowerCase().includes(q) ||
         r.recipeCode.toLowerCase().includes(q) ||
+        numStr.includes(q) ||
+        (r.description ?? '').toLowerCase().includes(q) ||
+        r.category.toLowerCase().includes(q) ||
         r.batchCodes.some((b) => b.toLowerCase().includes(q));
       const matchCat = categoryFilter === 'All' || r.category === categoryFilter;
       const matchStatus =
         statusFilter === 'All' ||
         (statusFilter === 'active' && r.isActive) ||
-        (statusFilter === 'inactive' && !r.isActive);
+        (statusFilter === 'inactive' && !r.isActive) ||
+        (statusFilter === 'costed' && (!r.isMenuDefault || r.costPerUnit > 0 || r.components.length > 0)) ||
+        (statusFilter === 'uncosted' && Boolean(r.isMenuDefault) && r.costPerUnit === 0 && r.components.length === 0);
       return matchSearch && matchCat && matchStatus;
     });
   }, [recipeData, search, categoryFilter, statusFilter]);
 
+  const costedFiltered = filtered.filter((r) => r.costPerUnit > 0 || r.components.length > 0);
   const avgFoodCost =
-    filtered.length > 0
-      ? filtered.reduce((s, r) => s + r.foodCostPct, 0) / filtered.length
+    costedFiltered.length > 0
+      ? costedFiltered.reduce((s, r) => s + r.foodCostPct, 0) / costedFiltered.length
       : 0;
   const totalSales = filtered.reduce((s, r) => s + r.hounslowTotalSales, 0);
   const totalIngCost = filtered.reduce((s, r) => s + r.hounslowTotalCost, 0);
@@ -399,11 +492,12 @@ export default function RecipeCostingPage() {
       id: `custom-${Date.now()}`,
       isNew: true,
       menuItem: '',
+      description: '',
       recipeCode: 'MF-NEW',
-      category: 'Central Kitchen',
+      category: categoryFilter !== 'All' ? categoryFilter : 'Starters',
       yieldQty: 1,
-      yieldUnit: 'kg',
-      sellingPrice: 8.5,
+      yieldUnit: 'pcs',
+      sellingPrice: 7.99,
       manualActualPrice: null,
       isActive: true,
       selectedQty: 1,
@@ -411,16 +505,17 @@ export default function RecipeCostingPage() {
     });
   };
 
-  const openEditRecipe = (r: HounslowRecipeCostRow) => {
+  const openEditRecipe = (r: EnrichedRecipeRow) => {
     setPickerItemId(defaultPickerValue);
     setEditorDraft({
       id: r.id,
-      isNew: false,
+      isNew: Boolean(r.isMenuDefault),
       menuItem: r.menuItem,
+      description: r.description ?? '',
       recipeCode: r.recipeCode,
       category: r.category,
       yieldQty: r.yieldQty || 1,
-      yieldUnit: r.yieldUnit || 'kg',
+      yieldUnit: r.yieldUnit || 'pcs',
       sellingPrice: r.sellingPrice,
       manualActualPrice: r.manualActualPrice ?? null,
       isActive: r.isActive,
@@ -549,12 +644,8 @@ export default function RecipeCostingPage() {
       toast.error('Please enter a recipe name');
       return;
     }
-    if (editorDraft.components.length === 0 && editorDraft.manualActualPrice === null) {
-      toast.error('Add at least one ingredient or enter an Actual Price');
-      return;
-    }
 
-    const existing = recipeData.find((r) => r.id === editorDraft.id);
+    const existing = recipeData.find((r) => r.id === editorDraft.id && !r.isMenuDefault);
     const updatedRow = buildRecipeRowFromDraft(editorDraft, existing);
 
     const ingredientsPayload = updatedRow.components.map((c) => ({
@@ -579,6 +670,7 @@ export default function RecipeCostingPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: updatedRow.menuItem,
+          description: editorDraft.description.trim(),
           recipeCode: updatedRow.recipeCode,
           category: updatedRow.category,
           yieldQty: updatedRow.yieldQty,
@@ -668,11 +760,14 @@ export default function RecipeCostingPage() {
       </div>
 
       {/* Summary */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-5">
         <div className="metric-card">
-          <p className="label-text">Active Recipes</p>
+          <p className="label-text">Menu &amp; Costed Recipes</p>
           <p className="metric-value">
-            {recipeData.filter((r) => r.isActive).length} / {recipeData.length}
+            {recipeData.length}
+          </p>
+          <p style={{ fontSize: 11, color: 'var(--muted-foreground)', marginTop: 2 }}>
+            {recipeData.filter((r) => !r.isMenuDefault || r.costPerUnit > 0 || r.components.length > 0).length} costed / edited
           </p>
         </div>
         <div className="metric-card">
@@ -697,24 +792,52 @@ export default function RecipeCostingPage() {
         </div>
       )}
 
+      {/* Category Navigation Pills */}
+      <div className="flex flex-wrap gap-1.5 mb-4">
+        {categories.map((cat) => {
+          const count = cat === 'All' ? recipeData.length : (categoryCounts.get(cat) ?? 0);
+          const active = categoryFilter === cat;
+          return (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setCategoryFilter(cat)}
+              className="rounded-full px-3 py-1.5 text-xs font-semibold transition-colors"
+              style={{
+                background: active ? 'var(--primary)' : 'var(--card)',
+                color: active ? '#FFFFFF' : 'var(--muted-foreground)',
+                border: '1px solid var(--border)',
+                cursor: 'pointer',
+              }}
+            >
+              {cat} ({count})
+            </button>
+          );
+        })}
+      </div>
+
       {/* Filters */}
       <div className="card mb-5 flex flex-wrap gap-3 items-center">
         <div className="relative flex-1 min-w-[200px]">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--muted-foreground)' }} />
           <input
             className="input-field pl-9"
-            placeholder="Search recipe, code, or batch number..."
+            placeholder="Search dish name, #no, MF code, description, category, or batch code..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
-        <select className="input-field" style={{ width: 180 }} value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
+        <select className="input-field" style={{ width: 210 }} value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
           {categories.map((c) => (
-            <option key={c}>{c}</option>
+            <option key={c} value={c}>
+              {c === 'All' ? `All Categories (${recipeData.length})` : `${c} (${categoryCounts.get(c) ?? 0})`}
+            </option>
           ))}
         </select>
-        <select className="input-field" style={{ width: 140 }} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-          <option value="All">All Status</option>
+        <select className="input-field" style={{ width: 155 }} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+          <option value="All">All Items</option>
+          <option value="costed">Costed / Edited</option>
+          <option value="uncosted">Menu Default Only</option>
           <option value="active">Active</option>
           <option value="inactive">Inactive</option>
         </select>
@@ -755,13 +878,29 @@ export default function RecipeCostingPage() {
               ) : (
                 filtered.map((r) => {
                   const isExpanded = expandedId === r.id;
+                  const isCosted = r.costPerUnit > 0 || r.components.length > 0 || !r.isMenuDefault;
                   return (
                     <React.Fragment key={r.id}>
                       <tr>
-                        <td>
+                        <td style={{ maxWidth: 320 }}>
                           <div className="flex items-center gap-1.5 flex-wrap">
+                            {r.menuNumber !== undefined && (
+                              <span
+                                className="font-mono"
+                                style={{
+                                  fontSize: 10.5,
+                                  fontWeight: 700,
+                                  padding: '1px 6px',
+                                  borderRadius: 4,
+                                  background: '#FEF3C7',
+                                  color: '#92400E',
+                                }}
+                              >
+                                #{String(r.menuNumber).padStart(2, '0')}
+                              </span>
+                            )}
                             <span style={{ fontSize: 13, fontWeight: 600 }}>{r.menuItem}</span>
-                            {r.isCustom && (
+                            {r.isCustom ? (
                               <span
                                 style={{
                                   fontSize: 10,
@@ -772,12 +911,77 @@ export default function RecipeCostingPage() {
                                   color: '#1E40AF',
                                 }}
                               >
-                                CUSTOM
+                                SAVED
+                              </span>
+                            ) : (
+                              <span
+                                style={{
+                                  fontSize: 10,
+                                  fontWeight: 600,
+                                  padding: '1px 5px',
+                                  borderRadius: 4,
+                                  background: '#F3F4F6',
+                                  color: '#4B5563',
+                                }}
+                              >
+                                MENU
+                              </span>
+                            )}
+                            {r.slowCooking && (
+                              <span
+                                title="Slow cooking process dish"
+                                style={{
+                                  fontSize: 10,
+                                  fontWeight: 600,
+                                  padding: '1px 5px',
+                                  borderRadius: 4,
+                                  background: '#FFEDD5',
+                                  color: '#9A3412',
+                                }}
+                              >
+                                Slow Cook
                               </span>
                             )}
                           </div>
-                          <div style={{ fontSize: 11, color: 'var(--muted-foreground)', fontFamily: 'monospace' }}>
-                            {r.recipeCode} · {r.components.length} ingredients
+                          {r.description && (
+                            <p
+                              style={{
+                                fontSize: 11.5,
+                                color: 'var(--muted-foreground)',
+                                marginTop: 2,
+                                lineHeight: 1.35,
+                              }}
+                            >
+                              {r.description}
+                            </p>
+                          )}
+                          <div className="flex items-center gap-1.5 flex-wrap mt-1">
+                            <span style={{ fontSize: 11, color: 'var(--muted-foreground)', fontFamily: 'monospace' }}>
+                              {r.recipeCode} · {r.components.length} ingredients
+                            </span>
+                            {r.allergens && r.allergens.length > 0 && (
+                              <span className="inline-flex items-center gap-1">
+                                {r.allergens.map((al) => {
+                                  const st = ALLERGEN_STYLE[al];
+                                  return (
+                                    <span
+                                      key={al}
+                                      title={st.label}
+                                      style={{
+                                        fontSize: 9.5,
+                                        fontWeight: 700,
+                                        padding: '0 4px',
+                                        borderRadius: 999,
+                                        background: st.bg,
+                                        color: st.fg,
+                                      }}
+                                    >
+                                      {al}
+                                    </span>
+                                  );
+                                })}
+                              </span>
+                            )}
                           </div>
                         </td>
                         <td style={{ fontSize: 12 }}>{r.category}</td>
@@ -785,17 +989,23 @@ export default function RecipeCostingPage() {
                           {r.yieldQty} {r.yieldUnit}
                         </td>
                         <td style={{ fontSize: 12.5, fontWeight: 600 }}>£{r.sellingPrice.toFixed(2)}</td>
-                        <td style={{ fontSize: 12.5 }}>£{fmtCost(r.costPerUnit)}</td>
+                        <td style={{ fontSize: 12.5 }}>
+                          {isCosted ? `£${fmtCost(r.costPerUnit)}` : <span style={{ color: 'var(--muted-foreground)' }}>—</span>}
+                        </td>
                         <td>
-                          <span
-                            style={{
-                              fontSize: 12,
-                              fontWeight: 700,
-                              color: r.grossMarginPct >= 25 ? '#166534' : '#92400E',
-                            }}
-                          >
-                            {r.grossMarginPct.toFixed(1)}%
-                          </span>
+                          {isCosted ? (
+                            <span
+                              style={{
+                                fontSize: 12,
+                                fontWeight: 700,
+                                color: r.grossMarginPct >= 25 ? '#166534' : '#92400E',
+                              }}
+                            >
+                              {r.grossMarginPct.toFixed(1)}%
+                            </span>
+                          ) : (
+                            <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Not costed</span>
+                          )}
                         </td>
                         <td>
                           <div style={{ fontSize: 12.5, fontWeight: 600 }}>{r.hounslowSoldQty}</div>
@@ -948,7 +1158,7 @@ export default function RecipeCostingPage() {
             </div>
 
             {/* Recipe Details */}
-            <div className="grid grid-cols-2 md:grid-cols-6 gap-3 mb-5">
+            <div className="grid grid-cols-2 md:grid-cols-6 gap-3 mb-3">
               <div className="col-span-2">
                 <label className="label-text block mb-1">Recipe Name *</label>
                 <input
@@ -969,10 +1179,16 @@ export default function RecipeCostingPage() {
               <div>
                 <label className="label-text block mb-1">Category</label>
                 <input
+                  list="mf-menu-categories"
                   className="input-field"
                   value={editorDraft.category}
                   onChange={(e) => setEditorDraft({ ...editorDraft, category: e.target.value })}
                 />
+                <datalist id="mf-menu-categories">
+                  {MENU_CATEGORIES_ORDER.map((c) => (
+                    <option key={c} value={c} />
+                  ))}
+                </datalist>
               </div>
               <div>
                 <label className="label-text block mb-1">Yield Qty &amp; Unit</label>
@@ -1011,6 +1227,16 @@ export default function RecipeCostingPage() {
                   onChangeValue={(p) => setEditorDraft({ ...editorDraft, sellingPrice: p })}
                 />
               </div>
+            </div>
+
+            <div className="mb-5">
+              <label className="label-text block mb-1">Menu Description</label>
+              <input
+                className="input-field"
+                value={editorDraft.description}
+                placeholder="Dish description shown on menu..."
+                onChange={(e) => setEditorDraft({ ...editorDraft, description: e.target.value })}
+              />
             </div>
 
             {/* Direct Costing Summary: Selling Price, Actual Price, Net Profit, Profit Margin */}

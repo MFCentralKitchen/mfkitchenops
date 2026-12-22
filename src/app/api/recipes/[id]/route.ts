@@ -24,6 +24,7 @@ export async function PATCH(
     const allowedKeys = [
       'name',
       'recipeCode',
+      'description',
       'category',
       'yieldQty',
       'yieldUnit',

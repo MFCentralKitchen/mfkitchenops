@@ -18,6 +18,7 @@ export async function POST(request: NextRequest) {
     const body = (await request.json()) as {
       name?: string;
       recipeCode?: string;
+      description?: string;
       category?: string;
       yieldQty?: number;
       yieldUnit?: string;
@@ -57,6 +58,7 @@ export async function POST(request: NextRequest) {
       restaurantId: restId,
       restaurantName: restName,
       recipeCode: String(body.recipeCode ?? 'REC').trim().toUpperCase(),
+      description: String(body.description ?? '').trim(),
       category: String(body.category ?? 'Central Kitchen').trim(),
       yieldQty: Number(body.yieldQty) || 1,
       yieldUnit: String(body.yieldUnit ?? 'kg'),
