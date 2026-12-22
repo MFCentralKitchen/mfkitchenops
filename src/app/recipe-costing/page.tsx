@@ -1210,7 +1210,7 @@ export default function RecipeCostingPage() {
                       <optgroup label={`Prepared Bulk Inventory (${preparedBulkInventory.length})`}>
                         {preparedBulkInventory.map((b) => (
                           <option key={`bulk-${b.id}`} value={`bulk:${b.id}`}>
-                            [Bulk] {b.name} ({b.id} · {b.category}) · {b.availQty} {b.unit} avail · £{b.costPerUnit.toFixed(2)}/{b.unit}
+                            {b.name} ({b.id} · {b.category}) · {b.availQty} {b.unit} avail · £{b.costPerUnit.toFixed(2)}/{b.unit}
                           </option>
                         ))}
                       </optgroup>
