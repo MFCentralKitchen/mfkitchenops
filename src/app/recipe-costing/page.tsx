@@ -263,36 +263,6 @@ export default function RecipeCostingPage() {
     () => [...(data?.inventory ?? [])].sort((a, b) => a.name.localeCompare(b.name)),
     [data?.inventory]
   );
-  const recipeData = useMemo(() => data?.recipes ?? [], [data?.recipes]);
-
-  const categories = useMemo(
-    () => ['All', ...Array.from(new Set(recipeData.map((r) => r.category)))],
-    [recipeData]
-  );
-
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return recipeData.filter((r) => {
-      const matchSearch =
-        !q ||
-        r.menuItem.toLowerCase().includes(q) ||
-        r.recipeCode.toLowerCase().includes(q) ||
-        r.batchCodes.some((b) => b.toLowerCase().includes(q));
-      const matchCat = categoryFilter === 'All' || r.category === categoryFilter;
-      const matchStatus =
-        statusFilter === 'All' ||
-        (statusFilter === 'active' && r.isActive) ||
-        (statusFilter === 'inactive' && !r.isActive);
-      return matchSearch && matchCat && matchStatus;
-    });
-  }, [recipeData, search, categoryFilter, statusFilter]);
-
-  const avgFoodCost =
-    filtered.length > 0
-      ? filtered.reduce((s, r) => s + r.foodCostPct, 0) / filtered.length
-      : 0;
-  const totalSales = filtered.reduce((s, r) => s + r.hounslowTotalSales, 0);
-  const totalIngCost = filtered.reduce((s, r) => s + r.hounslowTotalCost, 0);
 
   const preparedBulkInventory = useMemo(() => {
     const today = new Date().toISOString().slice(0, 10);
@@ -327,10 +297,10 @@ export default function RecipeCostingPage() {
       const batchCodes = Array.from(
         new Set(
           (activeForPrep.length > 0
-            ? activeForPrep.map((b) => b.batchNo)
+            ? activeForPrep.flatMap((b) => [b.batchNo, b.batchCode])
             : bulkBatches
                 .filter((b) => b.prepId === p.id && b.approvalStatus === 'approved')
-                .map((b) => b.batchNo)
+                .flatMap((b) => [b.batchNo, b.batchCode])
           ).filter(Boolean)
         )
       );
@@ -353,6 +323,69 @@ export default function RecipeCostingPage() {
 
     return list.sort((a, b) => a.name.localeCompare(b.name));
   }, [bulkPreps, bulkBatches, bulkEvents, currentInventory]);
+
+  const recipeData = useMemo(() => {
+    const raw = data?.recipes ?? [];
+    return raw.map((r) => {
+      const components = r.components.map((c) => {
+        const bulkMatch = preparedBulkInventory.find(
+          (b) =>
+            b.id === c.itemId ||
+            b.name.trim().toLowerCase() === c.ingredient.trim().toLowerCase()
+        );
+        const invMatch = currentInventory.find(
+          (i) =>
+            i.id === c.itemId ||
+            i.ckItemId === c.itemId ||
+            i.name.trim().toLowerCase() === c.ingredient.trim().toLowerCase()
+        );
+        const mergedCodes = Array.from(
+          new Set([
+            ...(c.grnBatchCodes ?? []),
+            ...(bulkMatch?.batchCodes ?? []),
+            ...(invMatch?.batchCodes ?? []),
+          ])
+        ).filter((code) => code && !code.startsWith('DEFICIT-'));
+        return { ...c, grnBatchCodes: mergedCodes };
+      });
+      const batchCodes = Array.from(
+        new Set([
+          ...(r.batchCodes ?? []),
+          ...components.flatMap((c) => c.grnBatchCodes),
+        ])
+      ).filter((code) => code && !code.startsWith('DEFICIT-'));
+      return { ...r, components, batchCodes };
+    });
+  }, [data?.recipes, preparedBulkInventory, currentInventory]);
+
+  const categories = useMemo(
+    () => ['All', ...Array.from(new Set(recipeData.map((r) => r.category)))],
+    [recipeData]
+  );
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return recipeData.filter((r) => {
+      const matchSearch =
+        !q ||
+        r.menuItem.toLowerCase().includes(q) ||
+        r.recipeCode.toLowerCase().includes(q) ||
+        r.batchCodes.some((b) => b.toLowerCase().includes(q));
+      const matchCat = categoryFilter === 'All' || r.category === categoryFilter;
+      const matchStatus =
+        statusFilter === 'All' ||
+        (statusFilter === 'active' && r.isActive) ||
+        (statusFilter === 'inactive' && !r.isActive);
+      return matchSearch && matchCat && matchStatus;
+    });
+  }, [recipeData, search, categoryFilter, statusFilter]);
+
+  const avgFoodCost =
+    filtered.length > 0
+      ? filtered.reduce((s, r) => s + r.foodCostPct, 0) / filtered.length
+      : 0;
+  const totalSales = filtered.reduce((s, r) => s + r.hounslowTotalSales, 0);
+  const totalIngCost = filtered.reduce((s, r) => s + r.hounslowTotalCost, 0);
 
   const defaultPickerValue = useMemo(() => {
     if (preparedBulkInventory[0]) return `bulk:${preparedBulkInventory[0].id}`;
@@ -532,6 +565,7 @@ export default function RecipeCostingPage() {
       unit: c.unit,
       costPerDisplayUnit: c.costPerDisplayUnit,
       portionCost: c.portionCost,
+      grnBatchCodes: c.grnBatchCodes,
     }));
 
     setSavingDraft(true);

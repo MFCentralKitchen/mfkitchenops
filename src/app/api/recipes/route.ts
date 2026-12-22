@@ -34,6 +34,7 @@ export async function POST(request: NextRequest) {
         unit?: string;
         costPerDisplayUnit?: number;
         portionCost?: number;
+        grnBatchCodes?: string[];
       }[];
     };
 
@@ -68,6 +69,7 @@ export async function POST(request: NextRequest) {
         unit: i.unit || i.baseUnitType || 'kg',
         costPerDisplayUnit: Number(i.costPerDisplayUnit) || 0,
         portionCost: Number(i.portionCost) || 0,
+        grnBatchCodes: Array.isArray(i.grnBatchCodes) ? i.grnBatchCodes.map(String).filter(Boolean) : [],
       })),
       packingTypes: [
         {

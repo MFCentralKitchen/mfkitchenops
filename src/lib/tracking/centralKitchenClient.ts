@@ -175,6 +175,7 @@ interface SharedCatalog {
   dispatchDocs: Record<string, unknown>[];
   poDocs: Record<string, unknown>[];
   qpDocs: Record<string, unknown>[];
+  opsPrepBatchDocs: Record<string, unknown>[];
   expiresAt: number;
 }
 
@@ -227,6 +228,7 @@ async function getSharedCatalog(forceRefresh = false): Promise<SharedCatalog> {
     dispatchDocs,
     poDocs,
     qpDocs,
+    opsPrepBatchDocs,
   ] = await Promise.all([
     fetchCollection('users', 100),
     runQuery({
@@ -272,6 +274,7 @@ async function getSharedCatalog(forceRefresh = false): Promise<SharedCatalog> {
     }),
     fetchCollection('ck_purchase_orders', 150).catch(() => []),
     fetchCollection('ck_quick_purchases', 150).catch(() => []),
+    fetchCollection('ops_prep_batches', 250).catch(() => []),
   ]);
 
   sharedCatalogCache = {
@@ -288,6 +291,7 @@ async function getSharedCatalog(forceRefresh = false): Promise<SharedCatalog> {
     dispatchDocs,
     poDocs,
     qpDocs,
+    opsPrepBatchDocs,
     expiresAt: Date.now() + CACHE_TTL_MS,
   };
   return sharedCatalogCache;
@@ -355,6 +359,7 @@ export async function getTrackingSnapshot(
     dispatchDocs,
     poDocs,
     qpDocs,
+    opsPrepBatchDocs,
   } = catalog;
   const storeItemDocs: Record<string, unknown>[] = [
     ...opsItemDocs.map((o): Record<string, unknown> => ({ ...o, manualEntry: true, opsOnly: true })),
@@ -1659,6 +1664,36 @@ export async function getTrackingSnapshot(
     if (inv.storefrontItemId) inventoryByKey.set(inv.storefrontItemId.toLowerCase(), inv);
   }
 
+  const prepBatchCodesByKey = new Map<string, string[]>();
+  const addPrepBatchCode = (key: string, code: string) => {
+    const k = key.trim().toLowerCase();
+    const c = code.trim();
+    if (!k || !c) return;
+    const arr = prepBatchCodesByKey.get(k) ?? [];
+    if (!arr.includes(c)) arr.push(c);
+    prepBatchCodesByKey.set(k, arr);
+  };
+  for (const b of opsPrepBatchDocs) {
+    if (str(b.approvalStatus) !== 'approved') continue;
+    if (!matchesSelectedScopeName(str(b.restaurantName), str(b.restaurantId) || undefined, HOUNSLOW_USER_ID)) {
+      continue;
+    }
+    const prepId = str(b.prepId);
+    const prepName = str(b.prepName);
+    const batchNo = str(b.batchNo);
+    const batchCode = str(b.batchCode);
+    for (const k of [prepId, prepName]) {
+      if (batchNo) addPrepBatchCode(k, batchNo);
+      if (batchCode) addPrepBatchCode(k, batchCode);
+      if (Array.isArray(b.issued)) {
+        for (const is of b.issued as Record<string, unknown>[]) {
+          if (str(is.rawBatchCode)) addPrepBatchCode(k, str(is.rawBatchCode));
+          if (str(is.prepBatchNo)) addPrepBatchCode(k, str(is.prepBatchNo));
+        }
+      }
+    }
+  }
+
   const buildComponents = (
     rawIngredients: Record<string, unknown>[],
     isOpsCustom: boolean
@@ -1709,6 +1744,21 @@ export async function getTrackingSnapshot(
         .map((s) => str(s.batchCode || s.invoiceNumber))
         .filter(Boolean)
         .slice(0, 3);
+      const prepCodes = [
+        ...(prepBatchCodesByKey.get(itemId.toLowerCase()) ?? []),
+        ...(prepBatchCodesByKey.get(ingName.trim().toLowerCase()) ?? []),
+      ];
+      const savedBatchCodes = Array.isArray(ing.grnBatchCodes)
+        ? (ing.grnBatchCodes as unknown[]).map((x) => str(x)).filter(Boolean)
+        : [];
+      const mergedBatchCodes = Array.from(
+        new Set([
+          ...prepCodes,
+          ...(invIngMatch?.batchCodes ?? []),
+          ...grnCodes,
+          ...savedBatchCodes,
+        ])
+      ).slice(0, 5);
 
       return {
         itemId,
@@ -1720,7 +1770,7 @@ export async function getTrackingSnapshot(
         availableStockBase: invIngMatch
           ? invIngMatch.availableQuantity * invIngMatch.packMultiplierBase
           : num(ingInv?.stockBase),
-        grnBatchCodes: invIngMatch?.batchCodes.length ? invIngMatch.batchCodes : grnCodes,
+        grnBatchCodes: mergedBatchCodes,
       };
     });
 
