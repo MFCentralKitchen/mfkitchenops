@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { Plus, Trash2, Save, CheckCircle2, Copy, Power, AlertTriangle, Search } from 'lucide-react';
+import { Plus, Trash2, Save, CheckCircle2, Copy, Power, AlertTriangle, Search, ChevronDown, Check, FolderPlus, X } from 'lucide-react';
 import { HounslowInventoryRow } from '@/lib/tracking/types';
 import {
   ALLERGENS,
@@ -21,35 +21,70 @@ import {
 
 interface Props {
   preps: PreparationMaster[];
+  prepCategories: string[];
   batches: PrepProductionBatch[];
   inventory: HounslowInventoryRow[];
   restaurantId: string;
   restaurantName: string;
   byName: string;
   onSavePrep: (prep: PreparationMaster, detail: string) => Promise<void>;
+  onAddCategory: (categoryName: string) => Promise<void>;
 }
 
 const gbp = (n: number) => `£${n.toFixed(2)}`;
 
 export default function PrepMasterPanel({
   preps,
+  prepCategories,
   batches,
   inventory,
   restaurantId,
   restaurantName,
   byName,
   onSavePrep,
+  onAddCategory,
 }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [localCategories, setLocalCategories] = useState<string[]>([]);
+  const [addingCreateCat, setAddingCreateCat] = useState(false);
+  const [addingEditCat, setAddingEditCat] = useState(false);
+  const [newCatInput, setNewCatInput] = useState('');
+  const [savingCat, setSavingCat] = useState(false);
   const [form, setForm] = useState({
     name: '',
     category: PREP_CATEGORIES[0],
     unit: 'kg',
   });
   const [draft, setDraft] = useState<PrepVersion | null>(null);
+  const [ingCategory, setIngCategory] = useState<string>('ALL');
   const [ingSearch, setIngSearch] = useState('');
+  const [ingDropdownOpen, setIngDropdownOpen] = useState(false);
+  const ingPickerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const handleClickOutside = (ev: MouseEvent) => {
+      if (ingPickerRef.current && !ingPickerRef.current.contains(ev.target as Node)) {
+        setIngDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const categoryOptions = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...PREP_CATEGORIES,
+          ...prepCategories,
+          ...localCategories,
+          ...preps.map((p) => p.category.trim()).filter(Boolean),
+        ])
+      ),
+    [prepCategories, localCategories, preps]
+  );
 
   const selected = preps.find((p) => p.id === selectedId) ?? preps[0] ?? null;
   const current = activePrepVersion(selected);
@@ -62,44 +97,107 @@ export default function PrepMasterPanel({
     [working, inventory, preps, batches]
   );
 
+  const inventoryCategories = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of inventory) {
+      const cat = (item.category || 'Uncategorized').trim();
+      counts.set(cat, (counts.get(cat) ?? 0) + 1);
+    }
+    return Array.from(counts.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [inventory]);
+
+  const activeOtherPreps = useMemo(
+    () => preps.filter((p) => p.active && p.id !== selected?.id),
+    [preps, selected?.id]
+  );
+
   const ingredientMatches = useMemo(() => {
     const q = ingSearch.trim().toLowerCase();
-    if (!q) return [];
     const rawMatches = inventory
-      .filter(
-        (m) =>
+      .filter((m) => {
+        const cat = (m.category || 'Uncategorized').trim();
+        if (ingCategory === '__PREP__') return false;
+        if (ingCategory !== 'ALL' && cat !== ingCategory) return false;
+        if (!q) return true;
+        return (
           m.name.toLowerCase().includes(q) ||
           m.sku.toLowerCase().includes(q) ||
+          cat.toLowerCase().includes(q) ||
+          (m.vendor || '').toLowerCase().includes(q) ||
           m.batchCodes.some((c) => c.toLowerCase().includes(q))
-      )
-      .slice(0, 8)
+        );
+      })
+      .sort((a, b) => a.name.localeCompare(b.name))
       .map((m) => {
         const rate = m.costPerUnit > 0 ? m.costPerUnit : m.sellingPrice;
         return {
           key: m.id,
           name: m.name,
-          sub: `${m.sku} · ${m.availableQuantity} ${m.unit} avail · £${rate.toFixed(2)}/${m.unit}`,
+          category: (m.category || 'Uncategorized').trim(),
+          vendor: m.vendor || 'Madras Flavours',
+          sku: m.sku,
+          available: m.availableQuantity,
+          rate,
+          batchCode: m.batchCodes[0] || '',
           isPrep: false,
           unit: m.unit || 'kg',
         };
       });
-    const prepMatches = preps
-      .filter(
-        (p) =>
-          p.active &&
-          p.id !== selected?.id &&
-          p.name.toLowerCase().includes(q)
-      )
-      .slice(0, 4)
-      .map((p) => ({
-        key: p.id,
-        name: p.name,
-        sub: `${p.id} · Bulk preparation (${p.unit})`,
-        isPrep: true,
-        unit: p.unit || 'kg',
-      }));
+    const prepMatches =
+      ingCategory === 'ALL' || ingCategory === '__PREP__'
+        ? activeOtherPreps
+            .filter((p) => {
+              if (!q) return true;
+              return (
+                p.name.toLowerCase().includes(q) ||
+                p.id.toLowerCase().includes(q) ||
+                p.category.toLowerCase().includes(q)
+              );
+            })
+            .sort((a, b) => a.name.localeCompare(b.name))
+            .map((p) => ({
+              key: p.id,
+              name: p.name,
+              category: 'Bulk Preparation',
+              vendor: p.category,
+              sku: p.id,
+              available: null as number | null,
+              rate: latestPrepUnitCost(batches, p.id),
+              batchCode: '',
+              isPrep: true,
+              unit: p.unit || 'kg',
+            }))
+        : [];
     return [...rawMatches, ...prepMatches];
-  }, [ingSearch, inventory, preps, selected?.id]);
+  }, [ingCategory, ingSearch, inventory, activeOtherPreps, batches]);
+
+  const submitCustomCategory = async (target: 'create' | 'edit') => {
+    const clean = newCatInput.trim();
+    if (!clean) {
+      toast.error('Enter a category name');
+      return;
+    }
+    setSavingCat(true);
+    try {
+      await onAddCategory(clean);
+      setLocalCategories((prev) => Array.from(new Set([...prev, clean])));
+      if (target === 'create') {
+        setForm((f) => ({ ...f, category: clean }));
+        setAddingCreateCat(false);
+      } else {
+        setAddingEditCat(false);
+        if (selected) {
+          await onSavePrep({ ...selected, category: clean }, `${selected.name} category updated to ${clean}`);
+        }
+      }
+      setNewCatInput('');
+      toast.success(`Category "${clean}" added`);
+    } catch {
+      // error toast shown by caller
+    } finally {
+      setSavingCat(false);
+    }
+  };
 
   const editWorking = (patch: Partial<PrepVersion>) => {
     if (!working) return;
@@ -115,6 +213,13 @@ export default function PrepMasterPanel({
 
   const addIng = (key: string, name: string, isPrep: boolean, stockUnit: string) => {
     if (!working) return;
+    const existing = working.ingredients.find((i) => i.sku === key && Boolean(i.isPrep) === isPrep);
+    if (existing) {
+      editIng(existing.id, { quantity: Number((existing.quantity + 1).toFixed(3)) });
+      toast.success(`Increased ${name} quantity to ${Number((existing.quantity + 1).toFixed(3))} ${existing.unit}`);
+      setIngDropdownOpen(false);
+      return;
+    }
     const defaultUnit =
       stockUnit.toLowerCase() === 'kg'
         ? 'kg'
@@ -135,6 +240,7 @@ export default function PrepMasterPanel({
       ],
     });
     setIngSearch('');
+    setIngDropdownOpen(false);
   };
 
   const nextPrepId = () => {
@@ -267,33 +373,97 @@ export default function PrepMasterPanel({
               <Plus size={14} /> New Bulk Preparation
             </button>
           ) : (
-            <div className="space-y-2.5">
-              <input
-                className="input-field"
-                placeholder="e.g. BBQ Marinade / Sambar Base"
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <select
+            <div className="space-y-3">
+              <div>
+                <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted-foreground)', display: 'block', marginBottom: 4 }}>
+                  Preparation Name
+                </label>
+                <input
                   className="input-field"
-                  value={form.category}
-                  onChange={(e) => setForm({ ...form, category: e.target.value })}
-                >
-                  {PREP_CATEGORIES.map((c) => (
-                    <option key={c}>{c}</option>
-                  ))}
-                </select>
-                <select
-                  className="input-field"
-                  value={form.unit}
-                  onChange={(e) => setForm({ ...form, unit: e.target.value })}
-                >
-                  {PREP_STOCK_UNITS.map((u) => (
-                    <option key={u}>{u}</option>
-                  ))}
-                </select>
+                  placeholder="e.g. BBQ Marinade / Sambar Base"
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                />
               </div>
+              <div className="grid grid-cols-12 gap-2">
+                <div className="col-span-8">
+                  <div className="flex items-center justify-between mb-1">
+                    <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted-foreground)' }}>
+                      Category
+                    </label>
+                    <button
+                      type="button"
+                      className="text-xs font-semibold flex items-center gap-1 hover:underline"
+                      style={{ color: 'var(--primary)', background: 'transparent', border: 'none', cursor: 'pointer', padding: 0 }}
+                      onClick={() => {
+                        setAddingCreateCat((v) => !v);
+                        setNewCatInput('');
+                      }}
+                    >
+                      <FolderPlus size={12} /> {addingCreateCat ? 'Close' : 'Add Category'}
+                    </button>
+                  </div>
+                  <select
+                    className="input-field"
+                    value={form.category}
+                    onChange={(e) => setForm({ ...form, category: e.target.value })}
+                  >
+                    {categoryOptions.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="col-span-4">
+                  <label style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted-foreground)', display: 'block', marginBottom: 4 }}>
+                    Stock Unit
+                  </label>
+                  <select
+                    className="input-field"
+                    value={form.unit}
+                    onChange={(e) => setForm({ ...form, unit: e.target.value })}
+                  >
+                    {PREP_STOCK_UNITS.map((u) => (
+                      <option key={u}>{u}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              {addingCreateCat && (
+                <div
+                  className="p-2.5 rounded-lg border flex items-center gap-2"
+                  style={{ background: '#FFFBEB', borderColor: '#FDE68A' }}
+                >
+                  <input
+                    className="input-field flex-1"
+                    placeholder="New category name (e.g. Chutney)"
+                    value={newCatInput}
+                    onChange={(e) => setNewCatInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void submitCustomCategory('create');
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={savingCat}
+                    className="btn-primary"
+                    style={{ padding: '7px 10px', fontSize: 12 }}
+                    onClick={() => void submitCustomCategory('create')}
+                  >
+                    {savingCat ? '...' : 'Add'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    aria-label="Cancel add category"
+                    onClick={() => setAddingCreateCat(false)}
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              )}
               <div className="flex gap-2">
                 <button
                   type="button"
@@ -306,7 +476,10 @@ export default function PrepMasterPanel({
                 <button
                   type="button"
                   className="btn-secondary"
-                  onClick={() => setCreating(false)}
+                  onClick={() => {
+                    setCreating(false);
+                    setAddingCreateCat(false);
+                  }}
                 >
                   Cancel
                 </button>
@@ -433,20 +606,59 @@ export default function PrepMasterPanel({
             </div>
 
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              <label style={{ fontSize: 11 }}>
-                Category
-                <select
-                  className="input-field"
-                  value={selected.category}
-                  onChange={(e) =>
-                    void patchPrep({ category: e.target.value }, `${selected.name} category updated`)
-                  }
-                >
-                  {PREP_CATEGORIES.map((c) => (
-                    <option key={c}>{c}</option>
-                  ))}
-                </select>
-              </label>
+              <div style={{ fontSize: 11 }}>
+                <div className="flex items-center justify-between">
+                  <span>Category</span>
+                  <button
+                    type="button"
+                    className="font-semibold hover:underline"
+                    style={{ fontSize: 10.5, color: 'var(--primary)', background: 'transparent', border: 'none', cursor: 'pointer', padding: 0 }}
+                    onClick={() => {
+                      setAddingEditCat((v) => !v);
+                      setNewCatInput('');
+                    }}
+                  >
+                    {addingEditCat ? 'Close' : '+ Add'}
+                  </button>
+                </div>
+                {addingEditCat ? (
+                  <div className="flex gap-1 mt-0.5">
+                    <input
+                      className="input-field"
+                      placeholder="New category"
+                      value={newCatInput}
+                      onChange={(e) => setNewCatInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void submitCustomCategory('edit');
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={savingCat}
+                      className="btn-primary"
+                      style={{ padding: '4px 8px', fontSize: 11 }}
+                      onClick={() => void submitCustomCategory('edit')}
+                    >
+                      Save
+                    </button>
+                  </div>
+                ) : (
+                  <select
+                    className="input-field"
+                    value={selected.category}
+                    onChange={(e) =>
+                      void patchPrep({ category: e.target.value }, `${selected.name} category updated`)
+                    }
+                  >
+                    {categoryOptions.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                )}
+              </div>
               <label style={{ fontSize: 11 }}>
                 Prepared stock unit
                 <select
@@ -568,38 +780,214 @@ export default function PrepMasterPanel({
               </div>
             </div>
 
-            {/* Live Current Inventory & Prepared Ingredient Search */}
-            <div className="relative">
-              <Search
-                size={14}
-                className="absolute left-3 top-1/2 -translate-y-1/2"
-                style={{ color: 'var(--muted-foreground)' }}
-              />
-              <input
-                className="input-field pl-9"
-                placeholder={`Add ingredient — search Current Inventory (${inventory.length} items) or other preparations...`}
-                value={ingSearch}
-                onChange={(e) => setIngSearch(e.target.value)}
-              />
-              {ingredientMatches.length > 0 && (
-                <div
-                  className="absolute z-20 w-full mt-1 rounded-lg overflow-hidden shadow-lg"
-                  style={{ background: '#FFFFFF', border: '1px solid var(--border)' }}
-                >
-                  {ingredientMatches.map((m) => (
-                    <button
-                      key={m.key}
-                      type="button"
-                      className="w-full text-left px-3 py-2 hover:bg-gray-50 flex items-center justify-between gap-2"
-                      style={{ fontSize: 12.5 }}
-                      onClick={() => addIng(m.key, m.name, m.isPrep, m.unit)}
-                    >
-                      <span className="font-semibold">{m.name}</span>
-                      <span style={{ color: 'var(--muted-foreground)', fontSize: 11.5 }}>{m.sub}</span>
-                    </button>
-                  ))}
+            {/* Category-Filtered Auto-Fetched Current Inventory Select Dropdown */}
+            <div
+              ref={ingPickerRef}
+              className="p-3.5 rounded-xl border space-y-2.5"
+              style={{ background: '#FAFAFA', borderColor: 'var(--border)' }}
+            >
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--foreground)' }}>
+                  Select Ingredient from Live Inventory
                 </div>
-              )}
+                <span
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 600,
+                    padding: '2px 8px',
+                    borderRadius: 999,
+                    background: '#DCFCE7',
+                    color: '#166534',
+                  }}
+                >
+                  Auto-fetched · {ingredientMatches.length} {ingredientMatches.length === 1 ? 'item' : 'items'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+                <div className="md:col-span-4">
+                  <select
+                    aria-label="Filter inventory by category"
+                    className="input-field"
+                    value={ingCategory}
+                    onChange={(e) => {
+                      setIngCategory(e.target.value);
+                      setIngDropdownOpen(true);
+                    }}
+                  >
+                    <option value="ALL">
+                      All Categories ({inventory.length + activeOtherPreps.length})
+                    </option>
+                    {inventoryCategories.map(([cat, count]) => (
+                      <option key={cat} value={cat}>
+                        {cat} ({count})
+                      </option>
+                    ))}
+                    {activeOtherPreps.length > 0 && (
+                      <option value="__PREP__">
+                        Bulk Preparations ({activeOtherPreps.length})
+                      </option>
+                    )}
+                  </select>
+                </div>
+
+                <div className="md:col-span-8 relative">
+                  <Search
+                    size={14}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    style={{ color: 'var(--muted-foreground)' }}
+                  />
+                  <input
+                    className="input-field pl-9 pr-9"
+                    placeholder={
+                      ingCategory === 'ALL'
+                        ? `Select or search Current Inventory (${inventory.length} items)...`
+                        : `Select from ${ingCategory === '__PREP__' ? 'Bulk Preparations' : ingCategory} (${ingredientMatches.length} items)...`
+                    }
+                    value={ingSearch}
+                    onFocus={() => setIngDropdownOpen(true)}
+                    onClick={() => setIngDropdownOpen(true)}
+                    onChange={(e) => {
+                      setIngSearch(e.target.value);
+                      setIngDropdownOpen(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') setIngDropdownOpen(false);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    aria-label="Toggle inventory options"
+                    onClick={() => setIngDropdownOpen((o) => !o)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded hover:bg-gray-100"
+                    style={{ color: 'var(--muted-foreground)', background: 'transparent', border: 'none', cursor: 'pointer' }}
+                  >
+                    <ChevronDown
+                      size={15}
+                      style={{
+                        transform: ingDropdownOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                        transition: 'transform 0.15s ease',
+                      }}
+                    />
+                  </button>
+
+                  {ingDropdownOpen && (
+                    <div
+                      className="absolute z-30 w-full mt-1.5 rounded-xl overflow-hidden shadow-xl"
+                      style={{
+                        background: '#FFFFFF',
+                        border: '1px solid var(--border)',
+                        maxHeight: 280,
+                        overflowY: 'auto',
+                      }}
+                    >
+                      {ingredientMatches.length === 0 ? (
+                        <div className="px-4 py-6 text-center" style={{ fontSize: 12.5, color: 'var(--muted-foreground)' }}>
+                          No inventory items found in this category{ingSearch ? ` matching "${ingSearch}"` : ''}.
+                        </div>
+                      ) : (
+                        ingredientMatches.map((m) => {
+                          const existingRow = working.ingredients.find(
+                            (x) => x.sku === m.key && Boolean(x.isPrep) === m.isPrep
+                          );
+                          const hasStock = m.available === null || m.available > 0;
+                          return (
+                            <button
+                              key={`${m.isPrep ? 'prep' : 'inv'}-${m.key}`}
+                              type="button"
+                              className="w-full text-left px-3.5 py-2.5 border-b last:border-b-0 hover:bg-emerald-50/60 transition-colors flex items-center justify-between gap-3"
+                              style={{ borderColor: 'var(--border)', cursor: 'pointer' }}
+                              onClick={() => addIng(m.key, m.name, m.isPrep, m.unit)}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-semibold truncate" style={{ fontSize: 13, color: 'var(--foreground)' }}>
+                                    {m.name}
+                                  </span>
+                                  <span
+                                    style={{
+                                      fontSize: 10,
+                                      fontWeight: 600,
+                                      padding: '1px 6px',
+                                      borderRadius: 999,
+                                      background: m.isPrep ? '#EDE9FE' : '#F3F4F6',
+                                      color: m.isPrep ? '#5B21B6' : '#374151',
+                                    }}
+                                  >
+                                    {m.category}
+                                  </span>
+                                  {m.batchCode && (
+                                    <span
+                                      className="font-mono"
+                                      style={{
+                                        fontSize: 10,
+                                        padding: '1px 5px',
+                                        borderRadius: 4,
+                                        background: '#ECFDF5',
+                                        color: '#065F46',
+                                      }}
+                                    >
+                                      #{m.batchCode}
+                                    </span>
+                                  )}
+                                </div>
+                                <div style={{ fontSize: 11, color: 'var(--muted-foreground)', marginTop: 2 }}>
+                                  {m.sku} · {m.vendor}
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-2 shrink-0">
+                                <div className="text-right">
+                                  <div
+                                    style={{
+                                      fontSize: 11.5,
+                                      fontWeight: 700,
+                                      color: hasStock ? '#166534' : '#991B1B',
+                                    }}
+                                  >
+                                    {m.available !== null ? `${m.available} ${m.unit} avail` : `Prep (${m.unit})`}
+                                  </div>
+                                  <div style={{ fontSize: 10.5, color: 'var(--muted-foreground)' }}>
+                                    £{m.rate.toFixed(2)}/{m.unit}
+                                  </div>
+                                </div>
+                                {existingRow ? (
+                                  <span
+                                    className="inline-flex items-center gap-1"
+                                    style={{
+                                      fontSize: 11,
+                                      fontWeight: 700,
+                                      padding: '3px 8px',
+                                      borderRadius: 6,
+                                      background: '#DCFCE7',
+                                      color: '#166534',
+                                    }}
+                                  >
+                                    <Check size={11} /> Added
+                                  </span>
+                                ) : (
+                                  <span
+                                    style={{
+                                      fontSize: 11,
+                                      fontWeight: 600,
+                                      padding: '3px 8px',
+                                      borderRadius: 6,
+                                      background: 'var(--primary)',
+                                      color: '#FFFFFF',
+                                    }}
+                                  >
+                                    + Add
+                                  </span>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
 
             <div className="overflow-x-auto">

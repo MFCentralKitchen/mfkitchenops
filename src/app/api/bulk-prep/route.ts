@@ -9,7 +9,10 @@ import {
 } from '@/lib/tracking/centralKitchenClient';
 import { SESSION_COOKIE_NAME, verifySessionToken } from '@/lib/auth/sessionCookie';
 import { recordAuditLog } from '@/lib/tracking/auditLogger';
-import { PreparationMaster } from '@/lib/tracking/bulkPrepTypes';
+import {
+  PREP_CATEGORIES,
+  PreparationMaster,
+} from '@/lib/tracking/bulkPrepTypes';
 
 function s(v: unknown, fallback = ''): string {
   return typeof v === 'string' ? v : v != null ? String(v) : fallback;
@@ -28,11 +31,12 @@ export async function GET(request: NextRequest) {
   const cutoffDate = getTwoDayCutoffDate();
 
   try {
-    const [rawPreps, rawBatches, rawEvents, rawAudit] = await Promise.all([
+    const [rawPreps, rawBatches, rawEvents, rawAudit, rawPrepCategories] = await Promise.all([
       fetchCollection('ops_bulk_preparations', 300).catch(() => []),
       fetchCollection('ops_prep_batches', 300).catch(() => []),
       fetchCollection('ops_prep_events', 400).catch(() => []),
       fetchCollection('ops_prep_audit', 400).catch(() => []),
+      fetchCollection('ops_prep_categories', 200).catch(() => []),
     ]);
 
     const matchScope = (doc: Record<string, unknown>): boolean => {
@@ -93,7 +97,16 @@ export async function GET(request: NextRequest) {
       .sort((a, b) => s(b.at).localeCompare(s(a.at)))
       .slice(0, 250);
 
-    return NextResponse.json({ preps, batches, events, audit });
+    const customCategoryNames = rawPrepCategories
+      .filter((d) => isAll || matchScope(d))
+      .map((d) => s(d.name).trim())
+      .filter(Boolean);
+    const usedCategoryNames = preps.map((p) => p.category.trim()).filter(Boolean);
+    const prepCategories = Array.from(
+      new Set([...PREP_CATEGORIES, ...customCategoryNames, ...usedCategoryNames])
+    );
+
+    return NextResponse.json({ preps, batches, events, audit, prepCategories });
   } catch (err) {
     console.error('Error fetching bulk prep state:', err);
     return NextResponse.json(
@@ -111,9 +124,51 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = (await request.json()) as {
+      type?: 'prep' | 'category';
+      categoryName?: string;
+      restaurantId?: string;
+      restaurantName?: string;
       prep?: PreparationMaster;
       auditDetail?: string;
     };
+
+    if (body.type === 'category') {
+      const catName = String(body.categoryName ?? '').trim();
+      if (!catName) {
+        return NextResponse.json({ error: 'Category name is required' }, { status: 400 });
+      }
+      const now = new Date().toISOString();
+      const restId =
+        session.roleKey === 'superadmin'
+          ? body.restaurantId || 'all'
+          : session.restaurantId || body.restaurantId || 'all';
+      const restName =
+        session.roleKey === 'superadmin'
+          ? body.restaurantName || 'All Restaurants'
+          : session.restaurant || body.restaurantName || 'All Restaurants';
+      const docId = `${restId}-${catName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
+      const catFields: Record<string, FirestoreValue> = {
+        id: encodeFirestoreValue(docId),
+        name: encodeFirestoreValue(catName),
+        restaurantId: encodeFirestoreValue(restId),
+        restaurantName: encodeFirestoreValue(restName),
+        createdBy: encodeFirestoreValue(session.name || session.email),
+        createdAt: encodeFirestoreValue(now),
+      };
+      const catRes = await fetch(
+        `${CK_FIRESTORE_BASE}/ops_prep_categories?documentId=${encodeURIComponent(docId)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fields: catFields }),
+        }
+      );
+      if (!catRes.ok && catRes.status !== 409) {
+        const errText = await catRes.text();
+        return NextResponse.json({ error: `Failed to add category: ${errText}` }, { status: catRes.status });
+      }
+      return NextResponse.json({ ok: true, categoryName: catName });
+    }
 
     const prep = body.prep;
     if (!prep || !prep.id || !prep.name?.trim()) {

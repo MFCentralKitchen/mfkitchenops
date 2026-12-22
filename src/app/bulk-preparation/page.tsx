@@ -7,6 +7,7 @@ import AppLayout from '@/components/AppLayout';
 import { useAuth } from '@/contexts/AuthContext';
 import { useHounslowTracking, clearTrackingClientCache } from '@/lib/tracking/useHounslowTracking';
 import {
+  PREP_CATEGORIES,
   PrepAuditEntry,
   PrepBatchEvent,
   PrepProductionBatch,
@@ -24,6 +25,7 @@ export default function BulkPreparationPage() {
 
   const [tab, setTab] = useState<Tab>('master');
   const [preps, setPreps] = useState<PreparationMaster[]>([]);
+  const [prepCategories, setPrepCategories] = useState<string[]>(PREP_CATEGORIES);
   const [batches, setBatches] = useState<PrepProductionBatch[]>([]);
   const [events, setEvents] = useState<PrepBatchEvent[]>([]);
   const [audit, setAudit] = useState<PrepAuditEntry[]>([]);
@@ -45,11 +47,15 @@ export default function BulkPreparationPage() {
       if (!res.ok) throw new Error('Failed to load Bulk Preparation data');
       const json = (await res.json()) as {
         preps?: PreparationMaster[];
+        prepCategories?: string[];
         batches?: PrepProductionBatch[];
         events?: PrepBatchEvent[];
         audit?: PrepAuditEntry[];
       };
       setPreps(json.preps ?? []);
+      setPrepCategories(
+        json.prepCategories && json.prepCategories.length > 0 ? json.prepCategories : PREP_CATEGORIES
+      );
       setBatches(json.batches ?? []);
       setEvents(json.events ?? []);
       setAudit(json.audit ?? []);
@@ -74,6 +80,25 @@ export default function BulkPreparationPage() {
       const err = (await res.json().catch(() => ({}))) as { error?: string };
       toast.error(err.error || 'Failed to save preparation');
       throw new Error(err.error || 'Save failed');
+    }
+    await loadBulkPrep();
+  };
+
+  const handleAddPrepCategory = async (categoryName: string) => {
+    const res = await fetch('/api/bulk-prep', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'category',
+        categoryName,
+        restaurantId,
+        restaurantName,
+      }),
+    });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string };
+      toast.error(err.error || 'Failed to add category');
+      throw new Error(err.error || 'Category add failed');
     }
     await loadBulkPrep();
   };
@@ -128,12 +153,14 @@ export default function BulkPreparationPage() {
       {tab === 'master' && (
         <PrepMasterPanel
           preps={preps}
+          prepCategories={prepCategories}
           batches={batches}
           inventory={inventory}
           restaurantId={restaurantId}
           restaurantName={restaurantName}
           byName={byName}
           onSavePrep={handleSavePrep}
+          onAddCategory={handleAddPrepCategory}
         />
       )}
 
