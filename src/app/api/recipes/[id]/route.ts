@@ -30,6 +30,8 @@ export async function PATCH(
       'isActive',
       'ingredients',
       'sellingPrice',
+      'restaurantId',
+      'restaurantName',
       'updatedAt',
     ];
 
@@ -41,6 +43,13 @@ export async function PATCH(
         fields[key] = encodeFirestoreValue(body[key]);
         maskParams.push(`updateMask.fieldPaths=${encodeURIComponent(key)}`);
       }
+    }
+
+    if (session.roleKey !== 'superadmin' && session.restaurantId) {
+      fields.restaurantId = encodeFirestoreValue(session.restaurantId);
+      maskParams.push('updateMask.fieldPaths=restaurantId');
+      fields.restaurantName = encodeFirestoreValue(session.restaurant || 'Restaurant');
+      maskParams.push('updateMask.fieldPaths=restaurantName');
     }
 
     if (!('updatedAt' in body)) {

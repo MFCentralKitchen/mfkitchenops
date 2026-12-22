@@ -26,8 +26,11 @@ function nowHHMM(): string {
 }
 
 export default function PendingOrdersPage() {
-  const { user, lockedRestaurant } = useAuth();
+  const { user, lockedRestaurant, selectedRestaurantId } = useAuth();
   const { data, loading, refresh } = useHounslowTracking();
+  const effectiveRestaurant =
+    lockedRestaurant ||
+    (selectedRestaurantId && selectedRestaurantId !== 'all' ? data?.restaurant?.name ?? null : null);
   const { orders: vendorOrders } = usePurchaseStore();
 
   const [search, setSearch] = useState('');
@@ -91,7 +94,7 @@ export default function PendingOrdersPage() {
   const pendingVendorPos = useMemo(() => {
     const q = search.trim().toLowerCase();
     return vendorOrders
-      .filter((o) => o.status === 'pending' && matchesScope(lockedRestaurant, o.restaurant))
+      .filter((o) => o.status === 'pending' && matchesScope(effectiveRestaurant, o.restaurant))
       .filter((o) => {
         if (!q) return true;
         return (
@@ -100,7 +103,7 @@ export default function PendingOrdersPage() {
           o.invoiceNo.toLowerCase().includes(q)
         );
       });
-  }, [vendorOrders, lockedRestaurant, search]);
+  }, [vendorOrders, effectiveRestaurant, search]);
 
   const handleAcceptAppOrder = async (order: HounslowOrder, verified?: typeof appVerifyLines) => {
     if (verified) {

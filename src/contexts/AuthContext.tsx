@@ -366,6 +366,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       signOut(auth),
       fetch('/api/auth/logout', { method: 'POST' }),
     ]);
+    try {
+      localStorage.removeItem(SELECTED_RESTAURANT_KEY);
+    } catch {
+      // ignore
+    }
+    setSelectedRestaurantIdState('all');
     setUser(null);
   }, []);
 
@@ -403,5 +409,13 @@ export function useScopedRestaurant(): RestaurantName | null {
 
 export function matchesScope(scope: RestaurantName | null, value: string | undefined | null): boolean {
   if (!scope) return true;
-  return (value ?? '').toLowerCase().includes(scope.toLowerCase());
+  const s = scope.trim().toLowerCase();
+  const v = (value ?? '').trim().toLowerCase();
+  if (!v || v === 'all' || v === 'all restaurants' || v === 'restaurant' || v === 'central kitchen' || v === 'madras flavours') {
+    return false;
+  }
+  if (s === v) return true;
+  if (s.startsWith('madras flavours ') && v === s.replace('madras flavours ', '').trim()) return true;
+  if (v.startsWith('madras flavours ') && s === v.replace('madras flavours ', '').trim()) return true;
+  return false;
 }

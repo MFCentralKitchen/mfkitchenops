@@ -7,6 +7,7 @@ import { ShoppingCart, ArrowLeft, Send, Trash2, Package, Plus, X, Edit3 } from '
 import { toast } from 'sonner';
 import AppLayout from '@/components/AppLayout';
 import { useAuth } from '@/contexts/AuthContext';
+import { useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
 import ItemPicker from '../components/ItemPicker';
 import { CatalogueItem, SUPPLIERS, usePurchaseStore, todayIso } from '../components/purchaseStore';
 
@@ -29,9 +30,21 @@ interface CustomVendor {
 
 export default function CreateOrderPage() {
   const router = useRouter();
-  const { user, lockedRestaurant } = useAuth();
+  const { user, lockedRestaurant, selectedRestaurantId } = useAuth();
+  const { data: trackingData } = useHounslowTracking();
   const { createOrder } = usePurchaseStore();
-  const restaurant = lockedRestaurant ?? 'Hounslow';
+  const outletOptions = (trackingData?.restaurants ?? []).filter((r) => !r.isCentralKitchen);
+  const activeOutlet =
+    outletOptions.find((r) => r.name === lockedRestaurant) ??
+    (!lockedRestaurant && selectedRestaurantId !== 'all'
+      ? trackingData?.restaurant ?? outletOptions.find((r) => r.id === selectedRestaurantId)
+      : outletOptions[0]);
+  const restaurant =
+    lockedRestaurant ??
+    (selectedRestaurantId !== 'all' ? trackingData?.restaurant?.name : undefined) ??
+    activeOutlet?.name ??
+    'Madras Flavours Hounslow';
+  const restaurantId = user?.restaurantId ?? activeOutlet?.id;
 
   const [vendors, setVendors] = useState<string[]>(SUPPLIERS);
   const [customVendors, setCustomVendors] = useState<CustomVendor[]>([]);
@@ -142,6 +155,7 @@ export default function CreateOrderPage() {
     }
     const order = createOrder({
       restaurant,
+      restaurantId,
       vendor,
       invoiceNo: invoiceNo.trim(),
       invoiceDate: invoiceDate || todayIso(),

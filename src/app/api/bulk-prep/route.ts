@@ -37,10 +37,15 @@ export async function GET(request: NextRequest) {
 
     const matchScope = (doc: Record<string, unknown>): boolean => {
       if (isAll) return true;
-      const rid = s(doc.restaurantId);
-      const rname = s(doc.restaurantName).toLowerCase();
-      const targetName = (session.restaurant || '').toLowerCase();
-      return rid === scopeId || (Boolean(targetName) && (rname.includes(targetName) || targetName.includes(rname)));
+      const rid = s(doc.restaurantId).trim();
+      if (rid) return rid === scopeId;
+      const rname = s(doc.restaurantName).trim().toLowerCase();
+      if (rname && rname === scopeId.toLowerCase()) return true;
+      if (session.roleKey !== 'superadmin') {
+        const targetName = (session.restaurant || '').trim().toLowerCase();
+        return Boolean(targetName && rname === targetName);
+      }
+      return false;
     };
 
     const preps = rawPreps

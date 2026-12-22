@@ -320,6 +320,8 @@ export default function RecipeCostingPage() {
           yieldUnit: updatedRow.yieldUnit,
           sellingPrice: updatedRow.sellingPrice,
           isActive: updatedRow.isActive,
+          restaurantId: data?.restaurant?.id || undefined,
+          restaurantName: data?.restaurant?.name || undefined,
           ingredients: ingredientsPayload,
         }),
       });

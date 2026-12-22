@@ -56,7 +56,10 @@ export default function WastagePage() {
       const res = await fetch('/api/wastage', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
+        body: JSON.stringify({
+          ...form,
+          userId: data?.restaurant?.id && data.restaurant.id !== 'all' ? data.restaurant.id : undefined,
+        }),
       });
       if (!res.ok) throw new Error('Failed to record wastage');
       await refresh();

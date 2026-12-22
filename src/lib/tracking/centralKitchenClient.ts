@@ -677,15 +677,24 @@ export async function getTrackingSnapshot(
     }
   >();
 
-  const matchesSelectedScopeName = (rName: string): boolean => {
+  const matchesSelectedScopeName = (rName: string, docRestId?: string, untaggedOwnerId?: string): boolean => {
     if (isAll) return true;
-    const targetName = restaurantById.get(scopeKey)?.name?.toLowerCase() ?? '';
-    const candidate = rName.toLowerCase();
-    return Boolean(
-      candidate &&
-      targetName &&
-      (targetName.includes(candidate) || candidate.includes(targetName) || candidate === scopeKey.toLowerCase())
-    );
+    const cid = (docRestId ?? '').trim();
+    if (cid) {
+      return cid === scopeKey;
+    }
+    const candidate = rName.trim().toLowerCase().replace(/[-_]+/g, ' ').replace(/\s+/g, ' ');
+    if (!candidate || candidate === 'restaurant' || candidate === 'all' || candidate === 'all restaurants') {
+      return Boolean(untaggedOwnerId && scopeKey === untaggedOwnerId);
+    }
+    if (candidate === scopeKey.toLowerCase()) return true;
+    const targetName = (restaurantById.get(scopeKey)?.name ?? '').trim().toLowerCase().replace(/[-_]+/g, ' ').replace(/\s+/g, ' ');
+    if (!targetName) return false;
+    if (candidate === targetName) return true;
+    if (targetName.startsWith('madras flavours ') && candidate === targetName.slice('madras flavours '.length)) {
+      return true;
+    }
+    return false;
   };
 
   const poLotsByKey = new Map<string, InventoryBatchLot[]>();
@@ -696,7 +705,7 @@ export async function getTrackingSnapshot(
   for (const po of sortedPoDocs) {
     if (str(po.createdAt).slice(0, 10) < cutoffDate && (str(po.receivedAt) || str(po.createdAt)).slice(0, 10) < cutoffDate) continue;
     const rName = str(po.restaurant, 'Restaurant');
-    if (!matchesSelectedScopeName(rName)) continue;
+    if (!matchesSelectedScopeName(rName, str(po.restaurantId) || undefined)) continue;
     const poDocId = str(po.id);
     const poNum = str(po.poNumber || poDocId);
     const grnCode = str(po.grnNumber || poNum);
@@ -825,7 +834,7 @@ export async function getTrackingSnapshot(
     const day = str(qp.createdAt).slice(0, 10);
     if (day < cutoffDate) continue;
     const rName = str(qp.restaurant, 'Restaurant');
-    if (!matchesSelectedScopeName(rName)) continue;
+    if (!matchesSelectedScopeName(rName, str(qp.restaurantId) || undefined)) continue;
     const qpDocId = str(qp.id);
     const invCode = str(qp.invoiceNo || qpDocId);
     const qpVendor = str(qp.vendor, `Quick Purchase (${str(qp.payment, 'Cash')})`);
@@ -955,7 +964,12 @@ export async function getTrackingSnapshot(
   const scopedOpsUsage = rawOpsUsageDocs.filter((u) => {
     const day = (str(u.date) || str(u.createdAt)).slice(0, 10);
     if (day < cutoffDate) return false;
-    return isAll || str(u.userId) === scopeKey;
+    if (isAll) return true;
+    const uid = str(u.userId);
+    const rid = str(u.restaurantId);
+    if (rid) return rid === scopeKey;
+    if (uid) return uid === scopeKey;
+    return matchesSelectedScopeName(str(u.restaurantName), undefined, HOUNSLOW_USER_ID);
   });
 
   const lotsByKey = new Map<string, InventoryBatchLot[]>(poLotsByKey);
@@ -1358,7 +1372,10 @@ export async function getTrackingSnapshot(
       scopedItemStats.get(title.toLowerCase());
 
     const hasAcceptedStock = (stat?.acceptedQty ?? 0) > 0;
-    const hasManualPositiveStock = Boolean(s.manualEntry) && num(s.availableQuantity) > 0;
+    const manualInScope =
+      Boolean(s.manualEntry) &&
+      matchesSelectedScopeName(str(s.restaurantName), str(s.restaurantId) || undefined, HOUNSLOW_USER_ID);
+    const hasManualPositiveStock = manualInScope && num(s.availableQuantity) > 0;
     // Show strictly items from Accepted Orders / Received POs or explicitly stocked manual entries (never pending orders)
     if (!hasAcceptedStock && !hasManualPositiveStock) continue;
 
@@ -1623,11 +1640,14 @@ export async function getTrackingSnapshot(
 
   inventory.sort((a, b) => b.orderedByHounslowValue - a.orderedByHounslowValue);
 
-  // 6. Recipe Costing (only added recipes in ops_recipes within the last 2 days)
+  // 6. Recipe Costing (only added recipes in ops_recipes within the last 2 days, scoped by restaurant)
   const recentOpsRecipes: Record<string, unknown>[] = [];
   for (const o of opsRecipeDocs) {
     const day = (str(o.updatedAt) || str(o.createdAt)).slice(0, 10);
     if (day && day < cutoffDate) continue;
+    if (!matchesSelectedScopeName(str(o.restaurantName), str(o.restaurantId) || undefined, HOUNSLOW_USER_ID)) {
+      continue;
+    }
     recentOpsRecipes.push(o);
   }
 

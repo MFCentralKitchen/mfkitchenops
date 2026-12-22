@@ -5,16 +5,23 @@ import Link from 'next/link';
 import { Receipt, Plus, Eye, X } from 'lucide-react';
 import AppLayout from '@/components/AppLayout';
 import { matchesScope, useAuth } from '@/contexts/AuthContext';
+import { useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
 import { QuickPurchase, formatDate, formatDateTime, usePurchaseStore } from '../components/purchaseStore';
 
 export default function QuickPurchaseHistoryPage() {
-  const { lockedRestaurant } = useAuth();
+  const { lockedRestaurant, selectedRestaurantId } = useAuth();
+  const { data: trackingData } = useHounslowTracking();
+  const effectiveRestaurant =
+    lockedRestaurant ||
+    (selectedRestaurantId && selectedRestaurantId !== 'all'
+      ? trackingData?.restaurant?.name ?? null
+      : null);
   const { quickPurchases, hydrated } = usePurchaseStore();
   const [viewing, setViewing] = useState<QuickPurchase | null>(null);
 
   const records = useMemo(
-    () => quickPurchases?.filter((q) => matchesScope(lockedRestaurant, q?.restaurant)),
-    [quickPurchases, lockedRestaurant]
+    () => quickPurchases?.filter((q) => matchesScope(effectiveRestaurant, q?.restaurant)),
+    [quickPurchases, effectiveRestaurant]
   );
 
   const total = records?.reduce((s, r) => s + r?.total, 0);
@@ -29,7 +36,7 @@ export default function QuickPurchaseHistoryPage() {
             <Receipt size={22} style={{ color: 'var(--primary)' }} /> Quick Purchase History
           </h1>
           <p style={{ fontSize: 13.5, color: 'var(--muted-foreground)', marginTop: 4 }}>
-            {lockedRestaurant ? `Purchases made for ${lockedRestaurant} only.` : 'Quick purchases across all restaurants.'}
+            {effectiveRestaurant ? `Purchases made for ${effectiveRestaurant} only.` : 'Quick purchases across all restaurants.'}
           </p>
         </div>
         <Link href="/purchase/quick" className="btn-primary" style={{ padding: '8px 14px' }}>

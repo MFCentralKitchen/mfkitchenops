@@ -119,7 +119,11 @@ export async function POST(request: NextRequest) {
     };
 
     if (body.type === 'quick') {
-      const qp = body.payload;
+      const qp: Record<string, unknown> = { ...body.payload };
+      if (session.roleKey !== 'superadmin' && session.restaurantId) {
+        qp.restaurantId = session.restaurantId;
+        qp.restaurant = session.restaurant || String(qp.restaurant ?? 'Restaurant');
+      }
       const fields: Record<string, FirestoreValue> = {};
       for (const [k, v] of Object.entries(qp)) {
         fields[k] = encodeFirestoreValue(v);
@@ -153,6 +157,7 @@ export async function POST(request: NextRequest) {
           deliveryDate: encodeFirestoreValue(new Date().toISOString().slice(0, 10)),
           expiryDate: encodeFirestoreValue(String(l.expiryDate ?? '')),
           receivedBy: encodeFirestoreValue(session.name),
+          restaurantId: encodeFirestoreValue(String(qp.restaurantId ?? '')),
           restaurant: encodeFirestoreValue(String(qp.restaurant ?? '')),
           createdAt: encodeFirestoreValue(new Date().toISOString()),
         };
@@ -183,7 +188,11 @@ export async function POST(request: NextRequest) {
     }
 
     // Create Purchase Order in ck_purchase_orders
-    const po = body.payload;
+    const po: Record<string, unknown> = { ...body.payload };
+    if (session.roleKey !== 'superadmin' && session.restaurantId) {
+      po.restaurantId = session.restaurantId;
+      po.restaurant = session.restaurant || String(po.restaurant ?? 'Restaurant');
+    }
     const fields: Record<string, FirestoreValue> = {};
     for (const [k, v] of Object.entries(po)) {
       fields[k] = encodeFirestoreValue(v);

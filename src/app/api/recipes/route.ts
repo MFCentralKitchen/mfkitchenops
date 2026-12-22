@@ -23,6 +23,8 @@ export async function POST(request: NextRequest) {
       yieldUnit?: string;
       sellingPrice?: number;
       isActive?: boolean;
+      restaurantId?: string;
+      restaurantName?: string;
       ingredients?: {
         itemId: string;
         itemName: string;
@@ -40,8 +42,18 @@ export async function POST(request: NextRequest) {
     }
 
     const now = new Date().toISOString();
+    const restId =
+      session.roleKey === 'superadmin'
+        ? String(body.restaurantId ?? 'all')
+        : session.restaurantId || String(body.restaurantId ?? 'all');
+    const restName =
+      session.roleKey === 'superadmin'
+        ? String(body.restaurantName ?? 'All Restaurants')
+        : session.restaurant || String(body.restaurantName ?? 'All Restaurants');
     const recipePayload = {
       name,
+      restaurantId: restId,
+      restaurantName: restName,
       recipeCode: String(body.recipeCode ?? 'REC').trim().toUpperCase(),
       category: String(body.category ?? 'Central Kitchen').trim(),
       yieldQty: Number(body.yieldQty) || 1,

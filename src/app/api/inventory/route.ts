@@ -23,8 +23,18 @@ export async function POST(request: NextRequest) {
 
     const docId = crypto.randomUUID();
     const now = new Date().toISOString();
+    const restId =
+      session.roleKey === 'superadmin'
+        ? String(body.restaurantId ?? 'all')
+        : session.restaurantId || String(body.restaurantId ?? 'all');
+    const restName =
+      session.roleKey === 'superadmin'
+        ? String(body.restaurantName ?? 'All Restaurants')
+        : session.restaurant || String(body.restaurantName ?? 'All Restaurants');
     const payload: Record<string, unknown> = {
       id: docId,
+      restaurantId: restId,
+      restaurantName: restName,
       title,
       brand: String(body.brand ?? 'Madras Flavours'),
       vendor: String(body.vendor ?? 'Madras Flavours'),

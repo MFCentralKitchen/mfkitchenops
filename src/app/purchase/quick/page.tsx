@@ -6,6 +6,7 @@ import { ShoppingCart, Trash2, CreditCard, Receipt, CheckCircle2, Plus, X, Edit3
 import { toast } from 'sonner';
 import AppLayout from '@/components/AppLayout';
 import { useAuth } from '@/contexts/AuthContext';
+import { useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
 import ItemPicker from '../components/ItemPicker';
 import { CatalogueItem, SUPPLIERS, usePurchaseStore } from '../components/purchaseStore';
 
@@ -17,9 +18,21 @@ interface QuickLine {
 
 export default function QuickPurchasePage() {
   const router = useRouter();
-  const { user, lockedRestaurant } = useAuth();
+  const { user, lockedRestaurant, selectedRestaurantId } = useAuth();
+  const { data: trackingData } = useHounslowTracking();
   const { createQuickPurchase } = usePurchaseStore();
-  const restaurant = lockedRestaurant ?? 'Hounslow';
+  const outletOptions = (trackingData?.restaurants ?? []).filter((r) => !r.isCentralKitchen);
+  const activeOutlet =
+    outletOptions.find((r) => r.name === lockedRestaurant) ??
+    (!lockedRestaurant && selectedRestaurantId !== 'all'
+      ? trackingData?.restaurant ?? outletOptions.find((r) => r.id === selectedRestaurantId)
+      : outletOptions[0]);
+  const restaurant =
+    lockedRestaurant ??
+    (selectedRestaurantId !== 'all' ? trackingData?.restaurant?.name : undefined) ??
+    activeOutlet?.name ??
+    'Madras Flavours Hounslow';
+  const restaurantId = user?.restaurantId ?? activeOutlet?.id;
 
   const [lines, setLines] = useState<QuickLine[]>([]);
   const [vendors, setVendors] = useState<string[]>(SUPPLIERS);
@@ -71,6 +84,7 @@ export default function QuickPurchasePage() {
     }
     const qp = createQuickPurchase({
       restaurant,
+      restaurantId,
       purchasedBy: user?.name ?? 'Restaurant Manager',
       payment,
       receiptName,

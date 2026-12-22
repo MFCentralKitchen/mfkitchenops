@@ -31,7 +31,10 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Item name is required' }, { status: 400 });
     }
 
-    const userId = session.restaurantId || body.userId || 'siwJnQooDjEYtCJ7elZT';
+    const userId =
+      session.roleKey === 'superadmin'
+        ? body.userId || 'siwJnQooDjEYtCJ7elZT'
+        : session.restaurantId || body.userId || 'siwJnQooDjEYtCJ7elZT';
     const now = new Date();
     const dateStr = body.date || now.toISOString().slice(0, 10);
 

@@ -32,11 +32,20 @@ export async function POST(request: NextRequest) {
     }
 
     const now = new Date().toISOString();
+    const restId =
+      session.roleKey === 'superadmin'
+        ? String(body.restaurantId ?? '')
+        : session.restaurantId || String(body.restaurantId ?? '');
+    const restName =
+      session.roleKey === 'superadmin'
+        ? String(body.restaurantName ?? 'All Restaurants')
+        : session.restaurant || String(body.restaurantName ?? 'All Restaurants');
     const payload = {
       itemName,
       itemId: String(body.itemId ?? ''),
-      userId: session.restaurantId || String(body.restaurantId ?? ''),
-      restaurantName: session.restaurant || String(body.restaurantName ?? 'All Restaurants'),
+      userId: restId,
+      restaurantId: restId,
+      restaurantName: restName,
       quantity,
       unit: String(body.unit ?? 'kg'),
       reason: String(body.reason ?? 'Kitchen Usage'),

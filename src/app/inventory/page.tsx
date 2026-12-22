@@ -272,6 +272,8 @@ export default function InventoryPage() {
           ckMappedItemId: editForm.ckMappedItemId || null,
           ckMappedPackingTypeId: editForm.ckMappedPackingTypeId || null,
           syncCkStockDelta,
+          restaurantId: data?.restaurant?.id || undefined,
+          restaurantName: data?.restaurant?.name || undefined,
           isActive: editForm.isActive,
         }),
       });
@@ -320,6 +322,8 @@ export default function InventoryPage() {
         body: JSON.stringify({
           ...addForm,
           categoryId: addForm.categoryId || storeCategories[0]?.id || '',
+          restaurantId: data?.restaurant?.id || undefined,
+          restaurantName: data?.restaurant?.name || undefined,
         }),
       });
       if (!res.ok) {

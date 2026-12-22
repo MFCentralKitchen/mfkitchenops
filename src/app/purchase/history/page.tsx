@@ -11,8 +11,11 @@ import { PurchaseOrder, SUPPLIERS, formatDate, usePurchaseStore } from '../compo
 import OrderDetailPanel from '../components/OrderDetailPanel';
 
 export default function PurchaseHistoryPage() {
-  const { lockedRestaurant } = useAuth();
+  const { lockedRestaurant, selectedRestaurantId } = useAuth();
   const { data, loading, refresh } = useHounslowTracking();
+  const effectiveRestaurant =
+    lockedRestaurant ||
+    (selectedRestaurantId && selectedRestaurantId !== 'all' ? data?.restaurant?.name ?? null : null);
   const { orders: vendorOrders } = usePurchaseStore();
 
   const [activeTab, setActiveTab] = useState<'app' | 'vendor'>('app');
@@ -36,8 +39,8 @@ export default function PurchaseHistoryPage() {
   }, [data?.orders, search, status]);
 
   const scopedVendor = useMemo(
-    () => vendorOrders.filter((o) => matchesScope(lockedRestaurant, o.restaurant)),
-    [vendorOrders, lockedRestaurant]
+    () => vendorOrders.filter((o) => matchesScope(effectiveRestaurant, o.restaurant)),
+    [vendorOrders, effectiveRestaurant]
   );
 
   const filteredVendor = useMemo(() => {

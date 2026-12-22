@@ -167,6 +167,7 @@ export function usePurchaseStore() {
   const createOrder = useCallback(
     (input: {
       restaurant: string;
+      restaurantId?: string;
       vendor: string;
       invoiceNo: string;
       invoiceDate: string;
@@ -189,10 +190,11 @@ export function usePurchaseStore() {
         expiryDate: '',
       }));
       const total = Number(lines.reduce((s, l) => s + l.orderedQty * l.unitCost, 0).toFixed(2));
-      const order: PurchaseOrder = {
+      const order: PurchaseOrder & { restaurantId?: string } = {
         id: uid('po'),
         poNumber,
         restaurant: input.restaurant,
+        ...(input.restaurantId ? { restaurantId: input.restaurantId } : {}),
         vendor: input.vendor,
         invoiceNo: input.invoiceNo,
         invoiceDate: input.invoiceDate,
@@ -339,6 +341,7 @@ export function usePurchaseStore() {
   const createQuickPurchase = useCallback(
     (input: {
       restaurant: string;
+      restaurantId?: string;
       purchasedBy: string;
       payment: 'Cash' | 'Card';
       receiptName: string;
@@ -356,10 +359,11 @@ export function usePurchaseStore() {
         expiryDate: l.expiryDate,
       }));
       const total = Number(lines.reduce((s, l) => s + l.qty * l.unitCost, 0).toFixed(2));
-      const qp: QuickPurchase = {
+      const qp: QuickPurchase & { restaurantId?: string } = {
         id: uid('qp'),
         invoiceNo,
         restaurant: input.restaurant,
+        ...(input.restaurantId ? { restaurantId: input.restaurantId } : {}),
         createdAt: now.toISOString(),
         purchasedBy: input.purchasedBy,
         payment: input.payment,
