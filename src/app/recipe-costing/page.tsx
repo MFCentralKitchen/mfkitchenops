@@ -77,6 +77,11 @@ interface RecipeEditorDraft {
   components: EditableIngredientDraft[];
 }
 
+function fmtCost(n: number): string {
+  if (n > 0 && n < 0.01) return n.toFixed(4);
+  return n.toFixed(2);
+}
+
 function buildRecipeRowFromDraft(draft: RecipeEditorDraft, existing?: HounslowRecipeCostRow): HounslowRecipeCostRow {
   const safeYield = draft.yieldQty > 0 ? draft.yieldQty : 1;
   const components: RecipeComponentCost[] = draft.components.map((c) => {
@@ -99,9 +104,13 @@ function buildRecipeRowFromDraft(draft: RecipeEditorDraft, existing?: HounslowRe
   const ingredientCostTotal = Number(
     components.reduce((s, c) => s + c.portionCost, 0).toFixed(2)
   );
-  const costPerUnit = Number((ingredientCostTotal / safeYield).toFixed(2));
+  const rawCostPerUnit = ingredientCostTotal / safeYield;
+  const costPerUnit =
+    rawCostPerUnit > 0 && rawCostPerUnit < 0.01
+      ? Number(rawCostPerUnit.toFixed(4))
+      : Number(rawCostPerUnit.toFixed(2));
   const sellingPrice = Number(draft.sellingPrice.toFixed(2));
-  const grossProfitPerUnit = Number((sellingPrice - costPerUnit).toFixed(2));
+  const grossProfitPerUnit = Number((sellingPrice - costPerUnit).toFixed(4));
   const grossMarginPct =
     sellingPrice > 0 ? Number(((grossProfitPerUnit / sellingPrice) * 100).toFixed(1)) : 0;
   const foodCostPct =
@@ -864,10 +873,10 @@ export default function RecipeCostingPage() {
                           )}
                         </td>
                         <td style={{ fontSize: 12.5 }}>
-                          <div>£{r.costPerUnit.toFixed(2)}</div>
+                          <div>£{fmtCost(r.costPerUnit)}</div>
                           {isBulk && r.latestBatchUnitCost > 0 && (
                             <div style={{ fontSize: 10.5, color: 'var(--muted-foreground)' }}>
-                              Est: £{r.estimatedUnitCost.toFixed(2)}
+                              Est: £{fmtCost(r.estimatedUnitCost)}
                             </div>
                           )}
                         </td>
@@ -1155,10 +1164,10 @@ export default function RecipeCostingPage() {
               <div className="p-3 rounded-xl bg-white border" style={{ borderColor: 'var(--border)' }}>
                 <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Actual Price (Cost)</div>
                 <div style={{ fontSize: 17, fontWeight: 700, marginTop: 2 }}>
-                  £{draftMetrics.actualPricePerUnit.toFixed(2)} <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--muted-foreground)' }}>/ {editorDraft.yieldUnit}</span>
+                  £{fmtCost(draftMetrics.actualPricePerUnit)} <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--muted-foreground)' }}>/ {editorDraft.yieldUnit}</span>
                 </div>
                 <div style={{ fontSize: 11, color: 'var(--muted-foreground)', marginTop: 2 }}>
-                  Ingredient Total: £{draftMetrics.baseCost.toFixed(2)}
+                  Ingredient Total: £{draftMetrics.baseCost.toFixed(2)} &divide; {draftMetrics.baseYield} {editorDraft.yieldUnit}
                 </div>
               </div>
               <div className="p-3 rounded-xl bg-white border" style={{ borderColor: 'var(--border)' }}>
