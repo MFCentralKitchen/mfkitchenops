@@ -15,6 +15,7 @@ import {
   PreparationMaster,
   activePrepVersion,
   emptyPrepVersion,
+  estimateIngredientLineCost,
   estimatePrepVersionCost,
   latestPrepUnitCost,
 } from '@/lib/tracking/bulkPrepTypes';
@@ -997,77 +998,116 @@ export default function PrepMasterPanel({
                     <th>Ingredient</th>
                     <th>Quantity</th>
                     <th>Unit</th>
+                    <th className="text-right">Unit Rate</th>
+                    <th className="text-right">Item Cost</th>
                     <th className="text-right" />
                   </tr>
                 </thead>
                 <tbody>
                   {working.ingredients.length === 0 ? (
                     <tr>
-                      <td colSpan={4} className="text-center py-5" style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>
-                        No ingredients yet. Search Current Inventory above to add ingredients.
+                      <td colSpan={6} className="text-center py-5" style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>
+                        No ingredients yet. Select a category and ingredient from Current Inventory above to add items.
                       </td>
                     </tr>
                   ) : (
-                    working.ingredients.map((i) => (
-                      <tr key={i.id}>
-                        <td style={{ fontSize: 13, fontWeight: 500 }}>
-                          {nameOfIng(i)}
-                          {i.isPrep && (
-                            <span
-                              style={{
-                                fontSize: 10,
-                                marginLeft: 6,
-                                background: '#EDE9FE',
-                                color: '#5B21B6',
-                                padding: '1px 5px',
-                                borderRadius: 3,
-                              }}
+                    working.ingredients.map((i) => {
+                      const lineEst = estimateIngredientLineCost(i, inventory, preps, batches);
+                      return (
+                        <tr key={i.id}>
+                          <td style={{ fontSize: 13, fontWeight: 500 }}>
+                            <div>
+                              {nameOfIng(i)}
+                              {i.isPrep && (
+                                <span
+                                  style={{
+                                    fontSize: 10,
+                                    marginLeft: 6,
+                                    background: '#EDE9FE',
+                                    color: '#5B21B6',
+                                    padding: '1px 5px',
+                                    borderRadius: 3,
+                                  }}
+                                >
+                                  PREP
+                                </span>
+                              )}
+                            </div>
+                            {lineEst.found && lineEst.primaryPrice > 0 && (
+                              <div style={{ fontSize: 10.5, color: 'var(--muted-foreground)' }}>
+                                Base rate: £{lineEst.primaryPrice.toFixed(2)}/{lineEst.primaryUnit}
+                              </div>
+                            )}
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              min={0}
+                              step="any"
+                              className="input-field"
+                              style={{ width: 95 }}
+                              value={i.quantity || ''}
+                              onChange={(e) => editIng(i.id, { quantity: Number(e.target.value) || 0 })}
+                            />
+                          </td>
+                          <td>
+                            <select
+                              className="input-field"
+                              style={{ width: 95 }}
+                              value={i.unit}
+                              onChange={(e) => editIng(i.id, { unit: e.target.value })}
                             >
-                              PREP
-                            </span>
-                          )}
-                        </td>
-                        <td>
-                          <input
-                            type="number"
-                            min={0}
-                            step="any"
-                            className="input-field"
-                            style={{ width: 105 }}
-                            value={i.quantity || ''}
-                            onChange={(e) => editIng(i.id, { quantity: Number(e.target.value) || 0 })}
-                          />
-                        </td>
-                        <td>
-                          <select
-                            className="input-field"
-                            style={{ width: 95 }}
-                            value={i.unit}
-                            onChange={(e) => editIng(i.id, { unit: e.target.value })}
-                          >
-                            {Array.from(new Set([i.unit, ...PREP_RECIPE_UNITS].filter(Boolean))).map((u) => (
-                              <option key={u}>{u}</option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="text-right">
-                          <button
-                            type="button"
-                            className="btn-ghost"
-                            aria-label="Remove ingredient"
-                            onClick={() =>
-                              editWorking({
-                                ingredients: working.ingredients.filter((x) => x.id !== i.id),
-                              })
-                            }
-                          >
-                            <Trash2 size={14} style={{ color: '#991B1B' }} />
-                          </button>
-                        </td>
-                      </tr>
-                    ))
+                              {Array.from(new Set([i.unit, ...PREP_RECIPE_UNITS].filter(Boolean))).map((u) => (
+                                <option key={u}>{u}</option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="text-right font-mono" style={{ fontSize: 12, color: 'var(--muted-foreground)', whiteSpace: 'nowrap' }}>
+                            {!lineEst.found || lineEst.missingPrice ? (
+                              <span style={{ color: '#92400E' }}>—</span>
+                            ) : (
+                              <>£{lineEst.ratePerSelectedUnit < 0.01 ? lineEst.ratePerSelectedUnit.toFixed(4) : lineEst.ratePerSelectedUnit.toFixed(2)}/{i.unit}</>
+                            )}
+                          </td>
+                          <td className="text-right font-mono" style={{ fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap' }}>
+                            {!lineEst.found || lineEst.missingPrice ? (
+                              <span style={{ fontSize: 11, fontWeight: 600, color: '#92400E' }}>No price</span>
+                            ) : (
+                              <span style={{ color: '#166534' }}>£{lineEst.itemCost.toFixed(2)}</span>
+                            )}
+                          </td>
+                          <td className="text-right">
+                            <button
+                              type="button"
+                              className="btn-ghost"
+                              aria-label="Remove ingredient"
+                              onClick={() =>
+                                editWorking({
+                                  ingredients: working.ingredients.filter((x) => x.id !== i.id),
+                                })
+                              }
+                            >
+                              <Trash2 size={14} style={{ color: '#991B1B' }} />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
+                {working.ingredients.length > 0 && (
+                  <tfoot>
+                    <tr style={{ background: '#F9FAFB', borderTop: '1px solid var(--border)' }}>
+                      <td colSpan={4} style={{ fontSize: 12, fontWeight: 700, color: 'var(--foreground)' }}>
+                        Total Ingredients Cost ({working.expectedYield} {selected.unit} recipe)
+                      </td>
+                      <td className="text-right font-mono" style={{ fontSize: 14, fontWeight: 800, color: '#166534' }}>
+                        {gbp(est.total)}
+                      </td>
+                      <td />
+                    </tr>
+                  </tfoot>
+                )}
               </table>
             </div>
 

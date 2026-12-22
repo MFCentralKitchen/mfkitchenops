@@ -285,6 +285,94 @@ export function convertQtySafe(qty: number, fromUnit: string, toUnit: string, pa
   return fromBaseUnits(baseQty, t, packMult);
 }
 
+export interface IngredientCostEstimate {
+  found: boolean;
+  missingPrice: boolean;
+  primaryPrice: number;
+  primaryUnit: string;
+  ratePerSelectedUnit: number;
+  itemCost: number;
+}
+
+export function estimateIngredientLineCost(
+  ing: PrepIngredient,
+  inventory: HounslowInventoryRow[],
+  allPreps: PreparationMaster[],
+  allBatches: PrepProductionBatch[]
+): IngredientCostEstimate {
+  if (ing.isPrep) {
+    const targetPrep = allPreps.find((p) => p.id === ing.sku);
+    const pCost = latestPrepUnitCost(allBatches, ing.sku);
+    if (!targetPrep || pCost <= 0) {
+      return {
+        found: Boolean(targetPrep),
+        missingPrice: true,
+        primaryPrice: pCost,
+        primaryUnit: targetPrep?.unit || ing.unit,
+        ratePerSelectedUnit: 0,
+        itemCost: 0,
+      };
+    }
+    const q = convertQtySafe(ing.quantity, ing.unit, targetPrep.unit);
+    const oneRate = convertQtySafe(1, ing.unit, targetPrep.unit);
+    if (q === null || oneRate === null) {
+      return {
+        found: true,
+        missingPrice: true,
+        primaryPrice: pCost,
+        primaryUnit: targetPrep.unit,
+        ratePerSelectedUnit: 0,
+        itemCost: 0,
+      };
+    }
+    const rate = Number((oneRate * pCost).toFixed(4));
+    return {
+      found: true,
+      missingPrice: false,
+      primaryPrice: pCost,
+      primaryUnit: targetPrep.unit,
+      ratePerSelectedUnit: rate,
+      itemCost: Number((q * pCost).toFixed(2)),
+    };
+  }
+
+  const inv = inventory.find(
+    (i) =>
+      i.id === ing.sku ||
+      i.sku === ing.sku ||
+      i.ckItemId === ing.sku ||
+      i.name.toLowerCase() === (ing.name ?? '').toLowerCase()
+  );
+  if (!inv) {
+    return {
+      found: false,
+      missingPrice: true,
+      primaryPrice: 0,
+      primaryUnit: ing.unit,
+      ratePerSelectedUnit: 0,
+      itemCost: 0,
+    };
+  }
+  const primPrice = inv.costPerUnit > 0 ? inv.costPerUnit : inv.sellingPrice;
+  const primUnit = inv.unit || 'kg';
+  const calc = calculateUnitPricing({
+    primaryPrice: primPrice,
+    primaryUnit: primUnit,
+    selectedQty: ing.quantity,
+    selectedUnit: normalizeStockUnit(ing.unit),
+    packMultiplierBase: inv.packMultiplierBase || 1000,
+    baseUnitType: inferBaseType(ing.unit, inv.baseUnitType || 'kg'),
+  });
+  return {
+    found: true,
+    missingPrice: primPrice <= 0,
+    primaryPrice: primPrice,
+    primaryUnit: primUnit,
+    ratePerSelectedUnit: calc.unitPriceInSelected,
+    itemCost: calc.totalPrice,
+  };
+}
+
 export function estimatePrepVersionCost(
   v: PrepVersion | undefined,
   inventory: HounslowInventoryRow[],
@@ -296,39 +384,9 @@ export function estimatePrepVersionCost(
   let missing = false;
 
   for (const ing of v.ingredients) {
-    if (ing.isPrep) {
-      const targetPrep = allPreps.find((p) => p.id === ing.sku);
-      const pCost = latestPrepUnitCost(allBatches, ing.sku);
-      if (!targetPrep || pCost <= 0) {
-        missing = true;
-        continue;
-      }
-      const q = convertQtySafe(ing.quantity, ing.unit, targetPrep.unit);
-      if (q === null) {
-        missing = true;
-        continue;
-      }
-      total += q * pCost;
-    } else {
-      const inv = inventory.find(
-        (i) => i.id === ing.sku || i.sku === ing.sku || i.ckItemId === ing.sku || i.name.toLowerCase() === (ing.name ?? '').toLowerCase()
-      );
-      if (!inv) {
-        missing = true;
-        continue;
-      }
-      const primPrice = inv.costPerUnit > 0 ? inv.costPerUnit : inv.sellingPrice;
-      if (primPrice <= 0) missing = true;
-      const calc = calculateUnitPricing({
-        primaryPrice: primPrice,
-        primaryUnit: inv.unit || 'kg',
-        selectedQty: ing.quantity,
-        selectedUnit: normalizeStockUnit(ing.unit),
-        packMultiplierBase: inv.packMultiplierBase || 1000,
-        baseUnitType: inferBaseType(ing.unit, inv.baseUnitType || 'kg'),
-      });
-      total += calc.totalPrice;
-    }
+    const est = estimateIngredientLineCost(ing, inventory, allPreps, allBatches);
+    if (!est.found || est.missingPrice) missing = true;
+    total += est.itemCost;
   }
 
   const usable = Math.max(v.expectedYield, 0) * (1 - Math.min(Math.max(v.prepLossPct, 0), 99) / 100);

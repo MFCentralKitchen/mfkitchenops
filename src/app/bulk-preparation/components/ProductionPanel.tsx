@@ -288,11 +288,14 @@ export default function ProductionPanel({
                     <th className="text-right">Required</th>
                     <th className="text-right">4. Available</th>
                     <th>5. FIFO Source Batches</th>
+                    <th className="text-right">Item Cost</th>
                     <th className="text-center">Status</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {plan.map((l) => (
+                  {plan.map((l) => {
+                    const lineCost = l.allocations.reduce((s, a) => s + a.qty * a.unitCost, 0);
+                    return (
                     <tr key={l.ingredientId}>
                       <td style={{ fontSize: 13, fontWeight: 500 }}>
                         {l.name}
@@ -335,6 +338,9 @@ export default function ProductionPanel({
                           ))
                         )}
                       </td>
+                      <td className="text-right font-mono" style={{ fontSize: 12.5, fontWeight: 700, color: '#166534' }}>
+                        £{lineCost.toFixed(2)}
+                      </td>
                       <td className="text-center">
                         {l.shortfall > 1e-6 ? (
                           <span style={{ color: '#991B1B', fontSize: 11.5, fontWeight: 600 }}>
@@ -349,8 +355,20 @@ export default function ProductionPanel({
                         )}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
+                <tfoot>
+                  <tr style={{ background: '#F9FAFB', borderTop: '1px solid var(--border)' }}>
+                    <td colSpan={4} style={{ fontSize: 12, fontWeight: 700 }}>
+                      Total Issued Ingredient Cost
+                    </td>
+                    <td className="text-right font-mono" style={{ fontSize: 13.5, fontWeight: 800, color: '#166534' }}>
+                      £{issuedCost.toFixed(2)}
+                    </td>
+                    <td />
+                  </tr>
+                </tfoot>
               </table>
             </div>
 
