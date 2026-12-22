@@ -2196,7 +2196,8 @@ export async function getTrackingSnapshot(
       hounslowTotalSales,
       hounslowTotalCost,
       batchCodes: linkedBatches,
-      isActive: r.isActive !== false,
+      isActive: r.isActive !== false && !Boolean(r.isDeleted),
+      isDeleted: Boolean(r.isDeleted),
       isCustom: true,
       components,
     });
@@ -2207,6 +2208,7 @@ export async function getTrackingSnapshot(
   // Attach downstream Recipe Costing nodes to every matching batch in Batch Genealogy
   const recipesByBatchCode = new Map<string, HounslowRecipeCostRow[]>();
   for (const rec of recipes) {
+    if (rec.isDeleted) continue;
     for (const bc of rec.batchCodes) {
       const arr = recipesByBatchCode.get(bc) ?? [];
       if (!arr.some((x) => x.id === rec.id)) arr.push(rec);
@@ -2528,9 +2530,10 @@ export async function getTrackingSnapshot(
     l.batchCodes.some((c) => c.startsWith('DEFICIT-'))
   ).length;
 
+  const activeLiveRecipes = recipes.filter((r) => !r.isDeleted);
   const avgRecipeFoodCostPct =
-    recipes.length > 0
-      ? Number((recipes.reduce((s, r) => s + r.foodCostPct, 0) / recipes.length).toFixed(1))
+    activeLiveRecipes.length > 0
+      ? Number((activeLiveRecipes.reduce((s, r) => s + r.foodCostPct, 0) / activeLiveRecipes.length).toFixed(1))
       : 0;
 
   const trendByDate = new Map<string, { orders: number; sales: number }>();
@@ -2709,7 +2712,7 @@ export async function getTrackingSnapshot(
       deficitLineItemsCount,
       trackedInventoryItems: inventory.length,
       deficitInventoryItems: inventory.filter((i) => i.status === 'deficit').length,
-      activeRecipesCount: recipes.filter((r) => r.isActive).length,
+      activeRecipesCount: activeLiveRecipes.filter((r) => r.isActive).length,
       avgRecipeFoodCostPct,
     },
     orders,

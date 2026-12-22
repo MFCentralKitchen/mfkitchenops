@@ -29,6 +29,7 @@ export async function PATCH(
       'yieldQty',
       'yieldUnit',
       'isActive',
+      'isDeleted',
       'ingredients',
       'sellingPrice',
       'manualActualPrice',
@@ -112,5 +113,48 @@ export async function PATCH(
   } catch (err) {
     console.error('Error updating recipe:', err);
     return NextResponse.json({ error: 'Failed to update recipe' }, { status: 500 });
+  }
+}
+
+export async function DELETE(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const session = verifySessionToken(request.cookies.get(SESSION_COOKIE_NAME)?.value);
+  if (!session) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+  try {
+    const { id } = await context.params;
+    const opsCheck = await fetch(`${CK_FIRESTORE_BASE}/ops_recipes/${encodeURIComponent(id)}`, {
+      cache: 'no-store',
+    });
+    if (!opsCheck.ok) {
+      return NextResponse.json({ error: 'Recipe not found in ops_recipes' }, { status: 404 });
+    }
+    const delRes = await fetch(`${CK_FIRESTORE_BASE}/ops_recipes/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (!delRes.ok) {
+      const errText = await delRes.text();
+      return NextResponse.json({ error: `Recipe delete failed (${delRes.status}): ${errText}` }, { status: delRes.status });
+    }
+
+    invalidateTrackingCache();
+    void recordAuditLog({
+      user: session.name,
+      userRole: session.role,
+      action: 'RECIPE_DELETED',
+      module: 'Recipe Costing',
+      entity: 'Recipe',
+      entityId: id,
+      details: `Deleted recipe ${id}`,
+      restaurant: session.restaurant ?? 'All',
+    });
+    return NextResponse.json({ ok: true, id });
+  } catch (err) {
+    console.error('Error deleting recipe:', err);
+    return NextResponse.json({ error: 'Failed to delete recipe' }, { status: 500 });
   }
 }

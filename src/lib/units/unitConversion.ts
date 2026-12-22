@@ -1,4 +1,4 @@
-export type StandardUnit = 'g' | 'kg' | 'ml' | 'L' | 'Box' | 'Pack' | 'Packet' | 'Tray' | 'Bucket' | 'pcs';
+export type StandardUnit = 'g' | 'kg' | 'ml' | 'L' | 'Box' | 'Pack' | 'Packet' | 'Tray' | 'Bucket' | 'pcs' | 'Portion' | 'Each';
 
 export interface HierarchyStep {
   label: string;
@@ -75,7 +75,7 @@ export function toBaseUnits(
   const u = (selectedUnit || '').trim().toLowerCase();
   if (WEIGHT_MULT[u]) return qty * WEIGHT_MULT[u];
   if (VOLUME_MULT[u]) return qty * VOLUME_MULT[u];
-  if (u === 'pcs' || u === 'pc' || u === 'pieces') {
+  if (u === 'pcs' || u === 'pc' || u === 'pieces' || u === 'portion' || u === 'portions' || u === 'each') {
     return baseUnitType.toLowerCase() === 'pcs' ? qty : qty * packMultiplierBase;
   }
   // Box / Pack / Packet / Bucket / Tray / Each -> 1 pack = packMultiplierBase
@@ -144,7 +144,7 @@ export function getAvailableUnitsForItem(
     b === 'l' || b === 'ml'
       ? ['ml', 'L', 'Box', 'Pack', 'Packet']
       : b === 'pcs'
-        ? ['pcs', 'Box', 'Pack', 'Packet', 'Tray']
+        ? ['pcs', 'Portion', 'Each', 'Box', 'Pack', 'Packet', 'Tray']
         : ['g', 'kg', 'Box', 'Pack', 'Packet', 'Bucket'];
 
   const set = new Set<string>();

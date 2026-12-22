@@ -40,12 +40,12 @@ import {
   toBaseUnits,
 } from '@/lib/units/unitConversion';
 
-const RECIPE_UNITS = ['g', 'kg', 'ml', 'L', 'pcs', 'Box', 'Pack', 'Packet', 'Bucket', 'Tray', 'Each'];
+const RECIPE_UNITS = ['Portion', 'pcs', 'g', 'kg', 'ml', 'L', 'Box', 'Pack', 'Packet', 'Bucket', 'Tray', 'Each'];
 
 function inferUnitBaseType(unit: string, fallback = 'kg'): string {
   const u = unit.trim().toLowerCase();
   if (u === 'ml' || u === 'l' || u === 'liter' || u === 'liters') return 'l';
-  if (u === 'pcs' || u === 'pc' || u === 'pieces') return 'pcs';
+  if (u === 'pcs' || u === 'pc' || u === 'pieces' || u === 'portion' || u === 'portions' || u === 'each') return 'pcs';
   if (u === 'g' || u === 'gm' || u === 'gram' || u === 'grams' || u === 'kg' || u === 'kgs') return 'kg';
   return fallback || 'kg';
 }
@@ -250,6 +250,8 @@ export default function RecipeCostingPage() {
   const [bulkBatches, setBulkBatches] = useState<PrepProductionBatch[]>([]);
   const [bulkEvents, setBulkEvents] = useState<PrepBatchEvent[]>([]);
   const [loadingBulk, setLoadingBulk] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const activeScopeId = data?.restaurant?.id || selectedRestaurantId || 'all';
 
@@ -381,7 +383,8 @@ export default function RecipeCostingPage() {
 
     // Merge saved restaurant overrides with the full Madras Flavours categorized menu
     const usedSavedIds = new Set<string>();
-    const menuRows: EnrichedRecipeRow[] = MADRAS_FLAVOURS_MENU.map((m) => {
+    const menuRows: EnrichedRecipeRow[] = [];
+    for (const m of MADRAS_FLAVOURS_MENU) {
       const matched = savedRows.find(
         (s) =>
           !usedSavedIds.has(s.id) &&
@@ -390,23 +393,25 @@ export default function RecipeCostingPage() {
       );
       if (matched) {
         usedSavedIds.add(matched.id);
-        return {
+        if (matched.isDeleted) continue;
+        menuRows.push({
           ...matched,
           description: matched.description || m.description,
           menuNumber: m.menuNumber,
           allergens: m.allergens,
           slowCooking: m.slowCooking,
           isMenuDefault: false,
-        };
+        });
+        continue;
       }
-      return {
+      menuRows.push({
         id: `menu-default-${m.code}`,
         recipeCode: m.code,
         menuItem: m.name,
         description: m.description,
         category: m.category,
         yieldQty: 1,
-        yieldUnit: m.defaultUnit || 'pcs',
+        yieldUnit: m.defaultUnit || 'Portion',
         sellingPrice: m.price,
         manualActualPrice: null,
         ingredientCostTotal: 0,
@@ -425,10 +430,10 @@ export default function RecipeCostingPage() {
         allergens: m.allergens,
         slowCooking: m.slowCooking,
         isMenuDefault: true,
-      };
-    });
+      });
+    }
 
-    const extraCustom = savedRows.filter((s) => !usedSavedIds.has(s.id));
+    const extraCustom = savedRows.filter((s) => !usedSavedIds.has(s.id) && !s.isDeleted);
     return [...extraCustom, ...menuRows];
   }, [data?.recipes, preparedBulkInventory, currentInventory]);
 
@@ -496,8 +501,8 @@ export default function RecipeCostingPage() {
       recipeCode: 'MF-NEW',
       category: categoryFilter !== 'All' ? categoryFilter : 'Starters',
       yieldQty: 1,
-      yieldUnit: 'pcs',
-      sellingPrice: 7.99,
+      yieldUnit: 'Portion',
+      sellingPrice: 5.0,
       manualActualPrice: null,
       isActive: true,
       selectedQty: 1,
@@ -515,7 +520,7 @@ export default function RecipeCostingPage() {
       recipeCode: r.recipeCode,
       category: r.category,
       yieldQty: r.yieldQty || 1,
-      yieldUnit: r.yieldUnit || 'pcs',
+      yieldUnit: r.yieldUnit || 'Portion',
       sellingPrice: r.sellingPrice,
       manualActualPrice: r.manualActualPrice ?? null,
       isActive: r.isActive,
@@ -532,8 +537,8 @@ export default function RecipeCostingPage() {
               (b) => b.id === c.itemId || b.name.trim().toLowerCase() === c.ingredient.trim().toLowerCase()
             )
           : undefined;
-        const packMult = inv?.packMultiplierBase || bulkMatch?.packMultiplierBase || 1000;
         const baseType = inferUnitBaseType(c.unit, inv?.baseUnitType || bulkMatch?.baseUnitType || 'kg');
+        const packMult = baseType === 'pcs' ? 1 : (inv?.packMultiplierBase || bulkMatch?.packMultiplierBase || 1000);
         const primaryUnit = inv?.unit || bulkMatch?.unit || c.unit || 'kg';
         const primaryCost = inv
           ? inv.costPerUnit > 0
@@ -652,7 +657,7 @@ export default function RecipeCostingPage() {
       itemId: c.itemId,
       itemName: c.ingredient,
       quantityBase: c.quantityBase,
-      baseUnitType: c.unit === 'l' || c.unit === 'ml' ? 'l' : c.unit === 'pcs' ? 'pcs' : 'kg',
+      baseUnitType: inferUnitBaseType(c.unit),
       unit: c.unit,
       costPerDisplayUnit: c.costPerDisplayUnit,
       portionCost: c.portionCost,
@@ -697,6 +702,98 @@ export default function RecipeCostingPage() {
       toast.error(err instanceof Error ? err.message : 'Unable to save recipe');
     } finally {
       setSavingDraft(false);
+    }
+  };
+
+  const handleToggleActive = async (r: EnrichedRecipeRow) => {
+    const nextActive = !r.isActive;
+    setTogglingId(r.id);
+    try {
+      const endpoint = r.isMenuDefault
+        ? '/api/recipes'
+        : `/api/recipes/${encodeURIComponent(r.id)}`;
+      const method = r.isMenuDefault ? 'POST' : 'PATCH';
+      const body = r.isMenuDefault
+        ? {
+            name: r.menuItem,
+            description: r.description ?? '',
+            recipeCode: r.recipeCode,
+            category: r.category,
+            yieldQty: r.yieldQty || 1,
+            yieldUnit: r.yieldUnit || 'Portion',
+            sellingPrice: r.sellingPrice,
+            manualActualPrice: r.manualActualPrice ?? null,
+            isActive: nextActive,
+            restaurantId: data?.restaurant?.id || undefined,
+            restaurantName: data?.restaurant?.name || undefined,
+            ingredients: [],
+          }
+        : { isActive: nextActive };
+
+      const res = await fetch(endpoint, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) throw new Error('Failed to update status');
+      clearTrackingClientCache();
+      await refresh();
+      toast.success(`"${r.menuItem}" turned ${nextActive ? 'ON' : 'OFF'}`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Unable to update item status');
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
+  const handleDeleteRecipe = async (r: EnrichedRecipeRow) => {
+    const isMenuCode = MADRAS_FLAVOURS_MENU.some(
+      (m) =>
+        m.code.toUpperCase() === r.recipeCode.toUpperCase() ||
+        m.name.trim().toLowerCase() === r.menuItem.trim().toLowerCase()
+    );
+    setDeletingId(r.id);
+    try {
+      let res: Response;
+      if (r.isMenuDefault) {
+        // Persist a tombstone record for this restaurant so the menu default stays removed
+        res = await fetch('/api/recipes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: r.menuItem,
+            description: r.description ?? '',
+            recipeCode: r.recipeCode,
+            category: r.category,
+            yieldQty: r.yieldQty || 1,
+            yieldUnit: r.yieldUnit || 'Portion',
+            sellingPrice: r.sellingPrice,
+            isActive: false,
+            isDeleted: true,
+            restaurantId: data?.restaurant?.id || undefined,
+            restaurantName: data?.restaurant?.name || undefined,
+            ingredients: [],
+          }),
+        });
+      } else if (isMenuCode) {
+        res = await fetch(`/api/recipes/${encodeURIComponent(r.id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ isDeleted: true, isActive: false }),
+        });
+      } else {
+        res = await fetch(`/api/recipes/${encodeURIComponent(r.id)}`, {
+          method: 'DELETE',
+        });
+      }
+      if (!res.ok) throw new Error('Delete failed');
+      clearTrackingClientCache();
+      await refresh();
+      toast.success(`Deleted "${r.menuItem}"`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Unable to delete item');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -881,7 +978,7 @@ export default function RecipeCostingPage() {
                   const isCosted = r.costPerUnit > 0 || r.components.length > 0 || !r.isMenuDefault;
                   return (
                     <React.Fragment key={r.id}>
-                      <tr>
+                      <tr style={{ opacity: r.isActive ? 1 : 0.52 }}>
                         <td style={{ maxWidth: 320 }}>
                           <div className="flex items-center gap-1.5 flex-wrap">
                             {r.menuNumber !== undefined && (
@@ -1032,7 +1129,26 @@ export default function RecipeCostingPage() {
                           </div>
                         </td>
                         <td>
-                          <div className="flex items-center gap-1">
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={togglingId === r.id}
+                              onClick={() => void handleToggleActive(r)}
+                              title={r.isActive ? 'Turn Off item' : 'Turn On item'}
+                              style={{
+                                padding: '4px 9px',
+                                borderRadius: 999,
+                                fontSize: 11,
+                                fontWeight: 700,
+                                border: '1px solid',
+                                cursor: 'pointer',
+                                borderColor: r.isActive ? '#86EFAC' : '#FECACA',
+                                background: r.isActive ? '#DCFCE7' : '#FEE2E2',
+                                color: r.isActive ? '#166534' : '#991B1B',
+                              }}
+                            >
+                              {togglingId === r.id ? '...' : r.isActive ? 'ON' : 'OFF'}
+                            </button>
                             <button
                               type="button"
                               className="btn-secondary"
@@ -1040,6 +1156,17 @@ export default function RecipeCostingPage() {
                               onClick={() => openEditRecipe(r)}
                             >
                               <Edit3 size={12} /> Qty &amp; Price
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deletingId === r.id}
+                              onClick={() => void handleDeleteRecipe(r)}
+                              className="btn-ghost"
+                              style={{ padding: '4px 6px', color: '#991B1B' }}
+                              title={`Delete ${r.menuItem}`}
+                              aria-label={`Delete ${r.menuItem}`}
+                            >
+                              <Trash2 size={13} />
                             </button>
                             <button
                               type="button"
@@ -1152,9 +1279,28 @@ export default function RecipeCostingPage() {
                   Add ingredients from inventory to calculate actual price, selling price, and profit margin
                 </p>
               </div>
-              <button type="button" className="btn-ghost p-1.5" onClick={() => setEditorDraft(null)}>
-                <X size={18} />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditorDraft({ ...editorDraft, isActive: !editorDraft.isActive })}
+                  style={{
+                    padding: '4px 11px',
+                    borderRadius: 999,
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    border: '1px solid',
+                    cursor: 'pointer',
+                    borderColor: editorDraft.isActive ? '#86EFAC' : '#FECACA',
+                    background: editorDraft.isActive ? '#DCFCE7' : '#FEE2E2',
+                    color: editorDraft.isActive ? '#166534' : '#991B1B',
+                  }}
+                >
+                  {editorDraft.isActive ? 'Status: ON' : 'Status: OFF'}
+                </button>
+                <button type="button" className="btn-ghost p-1.5" onClick={() => setEditorDraft(null)}>
+                  <X size={18} />
+                </button>
+              </div>
             </div>
 
             {/* Recipe Details */}

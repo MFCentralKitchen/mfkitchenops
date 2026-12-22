@@ -25,6 +25,7 @@ export async function POST(request: NextRequest) {
       sellingPrice?: number;
       manualActualPrice?: number | null;
       isActive?: boolean;
+      isDeleted?: boolean;
       restaurantId?: string;
       restaurantName?: string;
       ingredients?: {
@@ -63,6 +64,7 @@ export async function POST(request: NextRequest) {
       yieldQty: Number(body.yieldQty) || 1,
       yieldUnit: String(body.yieldUnit ?? 'kg'),
       isActive: body.isActive !== false,
+      isDeleted: Boolean(body.isDeleted),
       ingredients: (body.ingredients ?? []).map((i) => ({
         itemId: i.itemId,
         itemName: i.itemName,

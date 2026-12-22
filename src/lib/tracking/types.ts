@@ -274,6 +274,7 @@ export interface HounslowRecipeCostRow {
   batchCodes: string[];
   latestBatchId?: string;
   isActive: boolean;
+  isDeleted?: boolean;
   isCustom?: boolean;
   components: RecipeComponentCost[];
 }
