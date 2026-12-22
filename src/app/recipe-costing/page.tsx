@@ -83,6 +83,78 @@ function fmtCost(n: number): string {
   return n.toFixed(2);
 }
 
+function DecimalInput({
+  value,
+  onChangeValue,
+  minValue = 0,
+  fallbackOnEmpty = 0,
+  className = 'input-field',
+  style,
+  ariaLabel,
+  placeholder,
+}: {
+  value: number;
+  onChangeValue: (val: number) => void;
+  minValue?: number;
+  fallbackOnEmpty?: number;
+  className?: string;
+  style?: React.CSSProperties;
+  ariaLabel?: string;
+  placeholder?: string;
+}) {
+  const [focused, setFocused] = useState(false);
+  const [text, setText] = useState(() => String(value));
+
+  useEffect(() => {
+    if (!focused) {
+      setText(String(value));
+    }
+  }, [value, focused]);
+
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      aria-label={ariaLabel}
+      placeholder={placeholder}
+      className={className}
+      style={style}
+      value={focused ? text : String(value)}
+      onFocus={(e) => {
+        setText(String(value));
+        setFocused(true);
+        requestAnimationFrame(() => e.target.select());
+      }}
+      onChange={(e) => {
+        const next = e.target.value;
+        if (!/^\d*\.?\d*$/.test(next)) return;
+        setText(next);
+        if (next === '' || next === '.') {
+          onChangeValue(fallbackOnEmpty);
+          return;
+        }
+        const n = Number(next);
+        if (Number.isFinite(n) && n >= minValue) {
+          onChangeValue(n);
+        }
+      }}
+      onBlur={() => {
+        setFocused(false);
+        const trimmed = text.trim();
+        if (trimmed === '' || trimmed === '.') {
+          onChangeValue(fallbackOnEmpty);
+          setText(String(fallbackOnEmpty));
+          return;
+        }
+        const n = Number(trimmed);
+        const clamped = Number.isFinite(n) ? Math.max(minValue, n) : fallbackOnEmpty;
+        onChangeValue(clamped);
+        setText(String(clamped));
+      }}
+    />
+  );
+}
+
 function buildRecipeRowFromDraft(draft: RecipeEditorDraft, existing?: HounslowRecipeCostRow): HounslowRecipeCostRow {
   const safeYield = draft.yieldQty > 0 ? draft.yieldQty : 1;
   const components: RecipeComponentCost[] = draft.components.map((c) => {
@@ -1126,17 +1198,15 @@ export default function RecipeCostingPage() {
               <div>
                 <label className="label-text block mb-1">Yield Qty &amp; Unit</label>
                 <div className="flex items-center gap-1.5">
-                  <input
-                    type="number"
-                    min={0.01}
-                    step="any"
-                    className="input-field"
-                    style={{ width: 65 }}
+                  <DecimalInput
+                    ariaLabel="Yield Qty"
                     value={editorDraft.yieldQty}
-                    onChange={(e) => {
-                      const y = Number(e.target.value) || 1;
-                      setEditorDraft({ ...editorDraft, yieldQty: y, selectedQty: y });
-                    }}
+                    minValue={0.01}
+                    fallbackOnEmpty={1}
+                    style={{ width: 65 }}
+                    onChangeValue={(y) =>
+                      setEditorDraft({ ...editorDraft, yieldQty: y, selectedQty: y })
+                    }
                   />
                   <select
                     className="input-field"
@@ -1154,13 +1224,12 @@ export default function RecipeCostingPage() {
               </div>
               <div>
                 <label className="label-text block mb-1">Selling Price (£/{editorDraft.yieldUnit})</label>
-                <input
-                  type="number"
-                  min={0}
-                  step={0.1}
-                  className="input-field"
+                <DecimalInput
+                  ariaLabel="Selling Price"
                   value={editorDraft.sellingPrice}
-                  onChange={(e) => setEditorDraft({ ...editorDraft, sellingPrice: Number(e.target.value) })}
+                  minValue={0}
+                  fallbackOnEmpty={0}
+                  onChangeValue={(p) => setEditorDraft({ ...editorDraft, sellingPrice: p })}
                 />
               </div>
             </div>
@@ -1202,29 +1271,25 @@ export default function RecipeCostingPage() {
                 </div>
                 <div className="flex items-center gap-1 mt-1">
                   <span style={{ fontSize: 15, fontWeight: 700 }}>£</span>
-                  <input
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    aria-label="Actual Price (Cost)"
+                  <DecimalInput
+                    ariaLabel="Actual Price (Cost)"
                     className="input-field font-bold"
-                    style={{ padding: '4px 8px', fontSize: 15, width: 92 }}
+                    style={{ padding: '4px 8px', fontSize: 15, width: 96 }}
+                    minValue={0}
+                    fallbackOnEmpty={0}
+                    placeholder="0.00"
                     value={
                       draftMetrics.isManualActual
                         ? editorDraft.manualActualPrice ?? 0
-                        : Number(draftMetrics.autoPricePerUnit.toFixed(draftMetrics.autoPricePerUnit > 0 && draftMetrics.autoPricePerUnit < 0.01 ? 4 : 2))
+                        : Number(
+                            draftMetrics.autoPricePerUnit.toFixed(
+                              draftMetrics.autoPricePerUnit > 0 && draftMetrics.autoPricePerUnit < 0.01 ? 4 : 2
+                            )
+                          )
                     }
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      if (raw === '') {
-                        setEditorDraft({ ...editorDraft, manualActualPrice: null });
-                        return;
-                      }
-                      const numVal = Number(raw);
-                      if (!Number.isNaN(numVal) && numVal >= 0) {
-                        setEditorDraft({ ...editorDraft, manualActualPrice: numVal });
-                      }
-                    }}
+                    onChangeValue={(numVal) =>
+                      setEditorDraft({ ...editorDraft, manualActualPrice: numVal })
+                    }
                   />
                   <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--muted-foreground)' }}>
                     / {editorDraft.yieldUnit}
@@ -1343,16 +1408,16 @@ export default function RecipeCostingPage() {
                           </td>
                           <td>
                             <div className="flex items-center gap-1.5">
-                              <input
-                                type="number"
-                                min={0}
-                                step="any"
+                              <DecimalInput
+                                ariaLabel="Ingredient Quantity"
                                 className="input-field"
                                 style={{ width: 85, padding: '6px 8px', fontSize: 12.5 }}
+                                minValue={0}
+                                fallbackOnEmpty={0}
                                 value={c.qtyDisplay}
-                                onChange={(e) => {
+                                onChangeValue={(qty) => {
                                   const next = [...editorDraft.components];
-                                  next[idx] = { ...c, qtyDisplay: Number(e.target.value) };
+                                  next[idx] = { ...c, qtyDisplay: qty };
                                   setEditorDraft({ ...editorDraft, components: next });
                                 }}
                               />
@@ -1391,15 +1456,14 @@ export default function RecipeCostingPage() {
                           </td>
                           <td>
                             <div className="flex items-center gap-1">
-                              <input
-                                type="number"
-                                min={0}
-                                step="any"
+                              <DecimalInput
+                                ariaLabel="Ingredient Unit Price"
                                 className="input-field"
                                 style={{ width: 90, padding: '6px 8px', fontSize: 12.5 }}
+                                minValue={0}
+                                fallbackOnEmpty={0}
                                 value={c.costPerDisplayUnit}
-                                onChange={(e) => {
-                                  const editedUnitCost = Number(e.target.value);
+                                onChangeValue={(editedUnitCost) => {
                                   const oneCur = toBaseUnits(1, c.unit, c.packMultiplierBase || 1000, c.baseUnitType) || 1;
                                   const onePrim = toBaseUnits(1, c.primaryUnit, c.packMultiplierBase || 1000, c.baseUnitType) || 1;
                                   const next = [...editorDraft.components];
