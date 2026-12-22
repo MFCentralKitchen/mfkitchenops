@@ -22,6 +22,7 @@ export async function POST(request: NextRequest) {
       yieldQty?: number;
       yieldUnit?: string;
       sellingPrice?: number;
+      manualActualPrice?: number | null;
       isActive?: boolean;
       restaurantId?: string;
       restaurantName?: string;
@@ -76,6 +77,10 @@ export async function POST(request: NextRequest) {
         },
       ],
       sellingPrice: Number(body.sellingPrice) || 0,
+      manualActualPrice:
+        body.manualActualPrice !== undefined && body.manualActualPrice !== null && Number.isFinite(Number(body.manualActualPrice))
+          ? Number(body.manualActualPrice)
+          : null,
       opsOnly: true,
       isCustom: true,
       createdAt: now,

@@ -72,6 +72,7 @@ interface RecipeEditorDraft {
   yieldQty: number;
   yieldUnit: string;
   sellingPrice: number;
+  manualActualPrice: number | null;
   isActive: boolean;
   selectedQty: number;
   components: EditableIngredientDraft[];
@@ -104,7 +105,8 @@ function buildRecipeRowFromDraft(draft: RecipeEditorDraft, existing?: HounslowRe
   const ingredientCostTotal = Number(
     components.reduce((s, c) => s + c.portionCost, 0).toFixed(2)
   );
-  const rawCostPerUnit = ingredientCostTotal / safeYield;
+  const rawCostPerUnit =
+    draft.manualActualPrice !== null ? draft.manualActualPrice : ingredientCostTotal / safeYield;
   const costPerUnit =
     rawCostPerUnit > 0 && rawCostPerUnit < 0.01
       ? Number(rawCostPerUnit.toFixed(4))
@@ -127,6 +129,7 @@ function buildRecipeRowFromDraft(draft: RecipeEditorDraft, existing?: HounslowRe
     yieldQty: safeYield,
     yieldUnit: draft.yieldUnit || 'kg',
     sellingPrice,
+    manualActualPrice: draft.manualActualPrice,
     ingredientCostTotal,
     costPerUnit,
     grossProfitPerUnit,
@@ -413,6 +416,7 @@ export default function RecipeCostingPage() {
       yieldQty: v?.expectedYield || 1,
       yieldUnit: row.yieldUnit || 'kg',
       sellingPrice: Math.max(Number((row.costPerUnit * 3).toFixed(2)), 1),
+      manualActualPrice: null,
       isActive: true,
       selectedQty: v?.expectedYield || 1,
       components: row.components.map((c) => {
@@ -459,6 +463,7 @@ export default function RecipeCostingPage() {
       yieldQty: 1,
       yieldUnit: 'kg',
       sellingPrice: 8.5,
+      manualActualPrice: null,
       isActive: true,
       selectedQty: 1,
       components: [],
@@ -476,6 +481,7 @@ export default function RecipeCostingPage() {
       yieldQty: r.yieldQty || 1,
       yieldUnit: r.yieldUnit || 'kg',
       sellingPrice: r.sellingPrice,
+      manualActualPrice: r.manualActualPrice ?? null,
       isActive: r.isActive,
       selectedQty: r.yieldQty || 1,
       components: r.components.map((c) => {
@@ -602,8 +608,8 @@ export default function RecipeCostingPage() {
       toast.error('Please enter a recipe name');
       return;
     }
-    if (editorDraft.components.length === 0) {
-      toast.error('Add at least one ingredient');
+    if (editorDraft.components.length === 0 && editorDraft.manualActualPrice === null) {
+      toast.error('Add at least one ingredient or enter an Actual Price');
       return;
     }
 
@@ -636,6 +642,7 @@ export default function RecipeCostingPage() {
           yieldQty: updatedRow.yieldQty,
           yieldUnit: updatedRow.yieldUnit,
           sellingPrice: updatedRow.sellingPrice,
+          manualActualPrice: editorDraft.manualActualPrice,
           isActive: updatedRow.isActive,
           restaurantId: data?.restaurant?.id || undefined,
           restaurantName: data?.restaurant?.name || undefined,
@@ -667,10 +674,15 @@ export default function RecipeCostingPage() {
       (s, c) => s + c.qtyDisplay * c.costPerDisplayUnit,
       0
     );
-    const actualPricePerUnit = baseCost / baseYield;
+    const autoPricePerUnit = baseCost / baseYield;
+    const isManualActual = editorDraft.manualActualPrice !== null;
+    const actualPricePerUnit = isManualActual
+      ? editorDraft.manualActualPrice!
+      : autoPricePerUnit;
+    const totalBatchCost = isManualActual ? actualPricePerUnit * baseYield : baseCost;
     const profitPerUnit = editorDraft.sellingPrice - actualPricePerUnit;
     const totalRevenue = baseYield * editorDraft.sellingPrice;
-    const totalProfit = totalRevenue - baseCost;
+    const totalProfit = totalRevenue - totalBatchCost;
     const foodCostPct =
       editorDraft.sellingPrice > 0 ? (actualPricePerUnit / editorDraft.sellingPrice) * 100 : 0;
     const marginPct = editorDraft.sellingPrice > 0 ? 100 - foodCostPct : 0;
@@ -678,7 +690,10 @@ export default function RecipeCostingPage() {
     return {
       baseYield,
       baseCost,
+      autoPricePerUnit,
+      isManualActual,
       actualPricePerUnit,
+      totalBatchCost,
       profitPerUnit,
       totalRevenue,
       totalProfit,
@@ -1161,13 +1176,62 @@ export default function RecipeCostingPage() {
                   Batch ({draftMetrics.baseYield} {editorDraft.yieldUnit}): £{draftMetrics.totalRevenue.toFixed(2)}
                 </div>
               </div>
-              <div className="p-3 rounded-xl bg-white border" style={{ borderColor: 'var(--border)' }}>
-                <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Actual Price (Cost)</div>
-                <div style={{ fontSize: 17, fontWeight: 700, marginTop: 2 }}>
-                  £{fmtCost(draftMetrics.actualPricePerUnit)} <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--muted-foreground)' }}>/ {editorDraft.yieldUnit}</span>
+              <div className="p-3 rounded-xl bg-white border" style={{ borderColor: draftMetrics.isManualActual ? '#93C5FD' : 'var(--border)' }}>
+                <div className="flex items-center justify-between gap-1">
+                  <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Actual Price (Cost)</span>
+                  {draftMetrics.isManualActual ? (
+                    <button
+                      type="button"
+                      onClick={() => setEditorDraft({ ...editorDraft, manualActualPrice: null })}
+                      style={{
+                        fontSize: 10.5,
+                        fontWeight: 600,
+                        color: '#1D4ED8',
+                        background: '#EFF6FF',
+                        border: 'none',
+                        borderRadius: 4,
+                        padding: '1px 6px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Manual · Reset
+                    </button>
+                  ) : (
+                    <span style={{ fontSize: 10.5, color: 'var(--muted-foreground)' }}>Editable</span>
+                  )}
                 </div>
-                <div style={{ fontSize: 11, color: 'var(--muted-foreground)', marginTop: 2 }}>
-                  Ingredient Total: £{draftMetrics.baseCost.toFixed(2)} &divide; {draftMetrics.baseYield} {editorDraft.yieldUnit}
+                <div className="flex items-center gap-1 mt-1">
+                  <span style={{ fontSize: 15, fontWeight: 700 }}>£</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    aria-label="Actual Price (Cost)"
+                    className="input-field font-bold"
+                    style={{ padding: '4px 8px', fontSize: 15, width: 92 }}
+                    value={
+                      draftMetrics.isManualActual
+                        ? editorDraft.manualActualPrice ?? 0
+                        : Number(draftMetrics.autoPricePerUnit.toFixed(draftMetrics.autoPricePerUnit > 0 && draftMetrics.autoPricePerUnit < 0.01 ? 4 : 2))
+                    }
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      if (raw === '') {
+                        setEditorDraft({ ...editorDraft, manualActualPrice: null });
+                        return;
+                      }
+                      const numVal = Number(raw);
+                      if (!Number.isNaN(numVal) && numVal >= 0) {
+                        setEditorDraft({ ...editorDraft, manualActualPrice: numVal });
+                      }
+                    }}
+                  />
+                  <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--muted-foreground)' }}>
+                    / {editorDraft.yieldUnit}
+                  </span>
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--muted-foreground)', marginTop: 3 }}>
+                  Auto: £{fmtCost(draftMetrics.autoPricePerUnit)} (Total £{draftMetrics.baseCost.toFixed(2)} &divide; {draftMetrics.baseYield} {editorDraft.yieldUnit})
                 </div>
               </div>
               <div className="p-3 rounded-xl bg-white border" style={{ borderColor: 'var(--border)' }}>

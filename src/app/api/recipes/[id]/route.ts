@@ -30,6 +30,7 @@ export async function PATCH(
       'isActive',
       'ingredients',
       'sellingPrice',
+      'manualActualPrice',
       'restaurantId',
       'restaurantName',
       'updatedAt',

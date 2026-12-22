@@ -251,6 +251,7 @@ export interface HounslowRecipeCostRow {
   yieldQty: number;
   yieldUnit: string;
   sellingPrice: number;
+  manualActualPrice?: number | null;
   ingredientCostTotal: number;
   costPerUnit: number;
   grossProfitPerUnit: number;

@@ -1742,7 +1742,18 @@ export async function getTrackingSnapshot(
     const ingredientCostTotal = Number(
       components.reduce((s, c) => s + c.portionCost, 0).toFixed(2)
     );
-    const costPerUnit = Number((ingredientCostTotal / yieldQty).toFixed(2));
+    const hasManualActual =
+      r.manualActualPrice !== undefined &&
+      r.manualActualPrice !== null &&
+      String(r.manualActualPrice) !== '';
+    const manualActualPrice = hasManualActual ? num(r.manualActualPrice) : null;
+    const autoCostPerUnit = ingredientCostTotal / yieldQty;
+    const costPerUnit =
+      manualActualPrice !== null
+        ? Number(manualActualPrice.toFixed(4))
+        : autoCostPerUnit > 0 && autoCostPerUnit < 0.01
+          ? Number(autoCostPerUnit.toFixed(4))
+          : Number(autoCostPerUnit.toFixed(2));
     const sellingPrice = num(r.sellingPrice);
     const grossProfitPerUnit = Number((sellingPrice - costPerUnit).toFixed(2));
     const grossMarginPct =
@@ -1766,6 +1777,7 @@ export async function getTrackingSnapshot(
       yieldQty,
       yieldUnit,
       sellingPrice,
+      manualActualPrice,
       ingredientCostTotal,
       costPerUnit,
       grossProfitPerUnit,
