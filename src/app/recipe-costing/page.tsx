@@ -23,9 +23,11 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useHounslowTracking, clearTrackingClientCache } from '@/lib/tracking/useHounslowTracking';
 import { HounslowRecipeCostRow, RecipeComponentCost } from '@/lib/tracking/types';
 import {
+  PrepBatchEvent,
   PrepProductionBatch,
   PreparationMaster,
   activePrepVersion,
+  buildPreparedInventoryBatches,
   estimateIngredientLineCost,
   estimatePrepVersionCost,
   inferBaseType,
@@ -145,6 +147,7 @@ export default function RecipeCostingPage() {
   const [savingDraft, setSavingDraft] = useState(false);
   const [bulkPreps, setBulkPreps] = useState<PreparationMaster[]>([]);
   const [bulkBatches, setBulkBatches] = useState<PrepProductionBatch[]>([]);
+  const [bulkEvents, setBulkEvents] = useState<PrepBatchEvent[]>([]);
   const [loadingBulk, setLoadingBulk] = useState(false);
 
   const activeScopeId = data?.restaurant?.id || selectedRestaurantId || 'all';
@@ -161,9 +164,11 @@ export default function RecipeCostingPage() {
       const json = (await res.json()) as {
         preps?: PreparationMaster[];
         batches?: PrepProductionBatch[];
+        events?: PrepBatchEvent[];
       };
       setBulkPreps(json.preps ?? []);
       setBulkBatches(json.batches ?? []);
+      setBulkEvents(json.events ?? []);
     } catch {
       // keep existing state if transient network error
     } finally {
@@ -331,9 +336,65 @@ export default function RecipeCostingPage() {
   const totalSales = filtered.reduce((s, r) => s + r.hounslowTotalSales, 0);
   const totalIngCost = filtered.reduce((s, r) => s + r.hounslowTotalCost, 0);
 
+  const preparedBulkInventory = useMemo(() => {
+    const today = new Date().toISOString().slice(0, 10);
+    const livePreparedBatches = buildPreparedInventoryBatches(bulkBatches, bulkEvents, today);
+    const list: {
+      id: string;
+      name: string;
+      category: string;
+      unit: string;
+      availQty: number;
+      costPerUnit: number;
+      batchCodes: string[];
+      packMultiplierBase: number;
+      baseUnitType: string;
+    }[] = [];
+
+    for (const row of approvedBulkRows) {
+      const activeForPrep = livePreparedBatches.filter(
+        (b) => b.prepId === row.recipeCode && b.status === 'active'
+      );
+      const availQty = Number(
+        activeForPrep.reduce((s, b) => s + (b.qtyRemaining || 0), 0).toFixed(3)
+      );
+      const batchCodes = Array.from(
+        new Set(
+          (activeForPrep.length > 0
+            ? activeForPrep.map((b) => b.batchNo)
+            : row.batchCodes
+          ).filter(Boolean)
+        )
+      );
+      const baseUnitType = inferUnitBaseType(row.yieldUnit);
+      const packMultiplierBase =
+        baseUnitType === 'kg' || baseUnitType === 'l' ? 1000 : 1;
+
+      list.push({
+        id: row.recipeCode,
+        name: row.menuItem,
+        category: row.category,
+        unit: row.yieldUnit,
+        availQty,
+        costPerUnit: row.costPerUnit > 0 ? row.costPerUnit : Number(row.estimatedUnitCost.toFixed(2)),
+        batchCodes,
+        packMultiplierBase,
+        baseUnitType,
+      });
+    }
+
+    return list.sort((a, b) => a.name.localeCompare(b.name));
+  }, [approvedBulkRows, bulkBatches, bulkEvents]);
+
+  const defaultPickerValue = useMemo(() => {
+    if (preparedBulkInventory[0]) return `bulk:${preparedBulkInventory[0].id}`;
+    if (currentInventory[0]) return `inv:${currentInventory[0].id}`;
+    return '';
+  }, [preparedBulkInventory, currentInventory]);
+
   const openCopyBulkToRecipe = (row: BulkApprovedCostRow) => {
     const v = activePrepVersion(row.prepSource);
-    setPickerItemId(currentInventory[0]?.id ?? '');
+    setPickerItemId(defaultPickerValue);
     setEditorDraft({
       id: `custom-${Date.now()}`,
       isNew: true,
@@ -379,8 +440,7 @@ export default function RecipeCostingPage() {
   };
 
   const openAddRecipe = () => {
-    const firstInv = currentInventory[0];
-    setPickerItemId(firstInv?.id ?? '');
+    setPickerItemId(defaultPickerValue);
     setEditorDraft({
       id: `custom-${Date.now()}`,
       isNew: true,
@@ -397,7 +457,7 @@ export default function RecipeCostingPage() {
   };
 
   const openEditRecipe = (r: HounslowRecipeCostRow) => {
-    setPickerItemId(currentInventory[0]?.id ?? '');
+    setPickerItemId(defaultPickerValue);
     setEditorDraft({
       id: r.id,
       isNew: false,
@@ -416,14 +476,21 @@ export default function RecipeCostingPage() {
             i.ckItemId === c.itemId ||
             i.name.trim().toLowerCase() === c.ingredient.trim().toLowerCase()
         );
-        const packMult = inv?.packMultiplierBase || 1000;
-        const baseType = inferUnitBaseType(c.unit, inv?.baseUnitType || 'kg');
-        const primaryUnit = inv?.unit || c.unit || 'kg';
+        const bulkMatch = !inv
+          ? preparedBulkInventory.find(
+              (b) => b.id === c.itemId || b.name.trim().toLowerCase() === c.ingredient.trim().toLowerCase()
+            )
+          : undefined;
+        const packMult = inv?.packMultiplierBase || bulkMatch?.packMultiplierBase || 1000;
+        const baseType = inferUnitBaseType(c.unit, inv?.baseUnitType || bulkMatch?.baseUnitType || 'kg');
+        const primaryUnit = inv?.unit || bulkMatch?.unit || c.unit || 'kg';
         const primaryCost = inv
           ? inv.costPerUnit > 0
             ? inv.costPerUnit
             : inv.sellingPrice
-          : c.costPerDisplayUnit;
+          : bulkMatch
+            ? bulkMatch.costPerUnit
+            : c.costPerDisplayUnit;
         const qtyDisplay = Number(fromBaseUnits(c.quantityBase, c.unit, packMult).toFixed(3));
         return {
           itemId: c.itemId,
@@ -444,7 +511,35 @@ export default function RecipeCostingPage() {
 
   const addIngredientToDraft = () => {
     if (!editorDraft) return;
-    const inv = currentInventory.find((i) => i.id === pickerItemId);
+    if (pickerItemId.startsWith('bulk:')) {
+      const prepId = pickerItemId.slice('bulk:'.length);
+      const bulk = preparedBulkInventory.find((b) => b.id === prepId);
+      if (bulk) {
+        setEditorDraft({
+          ...editorDraft,
+          components: [
+            ...editorDraft.components,
+            {
+              itemId: bulk.id,
+              ingredient: bulk.name,
+              qtyDisplay: 1,
+              unit: bulk.unit,
+              costPerDisplayUnit: bulk.costPerUnit,
+              primaryUnit: bulk.unit,
+              primaryCost: bulk.costPerUnit,
+              packMultiplierBase: bulk.packMultiplierBase,
+              baseUnitType: bulk.baseUnitType,
+              availableStockBase: bulk.availQty * bulk.packMultiplierBase,
+              grnBatchCodes: bulk.batchCodes,
+            },
+          ],
+        });
+        return;
+      }
+    }
+
+    const rawInvId = pickerItemId.startsWith('inv:') ? pickerItemId.slice('inv:'.length) : pickerItemId;
+    const inv = currentInventory.find((i) => i.id === rawInvId);
     if (!inv) {
       setEditorDraft({
         ...editorDraft,
@@ -1100,21 +1195,36 @@ export default function RecipeCostingPage() {
               </div>
             </div>
 
-            {/* Current Inventory Ingredient Picker */}
+            {/* Prepared Bulk Inventory & Current Inventory Ingredient Picker */}
             <div className="flex flex-wrap gap-2 items-center mb-3">
               <select
                 className="input-field flex-1 min-w-[240px]"
                 value={pickerItemId}
                 onChange={(e) => setPickerItemId(e.target.value)}
               >
-                {currentInventory.length === 0 ? (
-                  <option value="">No items in Current Inventory (custom ingredient will be added)</option>
+                {preparedBulkInventory.length === 0 && currentInventory.length === 0 ? (
+                  <option value="">No items in Bulk or Current Inventory (custom ingredient will be added)</option>
                 ) : (
-                  currentInventory.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name} ({item.sku}) · {item.availableQuantity} {item.unit} avail · £{(item.costPerUnit > 0 ? item.costPerUnit : item.sellingPrice).toFixed(2)}/{item.unit}
-                    </option>
-                  ))
+                  <>
+                    {preparedBulkInventory.length > 0 && (
+                      <optgroup label={`Prepared Bulk Inventory (${preparedBulkInventory.length})`}>
+                        {preparedBulkInventory.map((b) => (
+                          <option key={`bulk-${b.id}`} value={`bulk:${b.id}`}>
+                            [Bulk] {b.name} ({b.id} · {b.category}) · {b.availQty} {b.unit} avail · £{b.costPerUnit.toFixed(2)}/{b.unit}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {currentInventory.length > 0 && (
+                      <optgroup label={`Current Inventory (${currentInventory.length})`}>
+                        {currentInventory.map((item) => (
+                          <option key={`inv-${item.id}`} value={`inv:${item.id}`}>
+                            {item.name} ({item.sku}) · {item.availableQuantity} {item.unit} avail · £{(item.costPerUnit > 0 ? item.costPerUnit : item.sellingPrice).toFixed(2)}/{item.unit}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </>
                 )}
               </select>
               <button type="button" className="btn-secondary" onClick={addIngredientToDraft}>
