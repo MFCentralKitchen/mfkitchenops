@@ -1,4 +1,4 @@
-export type BatchType = 'production' | 'raw_grn';
+export type BatchType = 'production' | 'raw_grn' | 'bulk_prep';
 
 export interface RestaurantOption {
   id: string;
@@ -117,7 +117,17 @@ export interface HounslowOrder {
 
 export interface TraceNode {
   id: string;
-  type: 'ingredient' | 'production' | 'packing' | 'order' | 'wastage' | 'dispatch';
+  type:
+    | 'ingredient'
+    | 'production'
+    | 'packing'
+    | 'order'
+    | 'receipt'
+    | 'usage'
+    | 'bulk_prep'
+    | 'recipe'
+    | 'wastage'
+    | 'dispatch';
   label: string;
   detail: string;
   date: string;

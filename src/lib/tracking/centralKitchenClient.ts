@@ -176,6 +176,7 @@ interface SharedCatalog {
   poDocs: Record<string, unknown>[];
   qpDocs: Record<string, unknown>[];
   opsPrepBatchDocs: Record<string, unknown>[];
+  opsPrepEventDocs: Record<string, unknown>[];
   expiresAt: number;
 }
 
@@ -229,6 +230,7 @@ async function getSharedCatalog(forceRefresh = false): Promise<SharedCatalog> {
     poDocs,
     qpDocs,
     opsPrepBatchDocs,
+    opsPrepEventDocs,
   ] = await Promise.all([
     fetchCollection('users', 100),
     runQuery({
@@ -275,6 +277,7 @@ async function getSharedCatalog(forceRefresh = false): Promise<SharedCatalog> {
     fetchCollection('ck_purchase_orders', 150).catch(() => []),
     fetchCollection('ck_quick_purchases', 150).catch(() => []),
     fetchCollection('ops_prep_batches', 250).catch(() => []),
+    fetchCollection('ops_prep_events', 400).catch(() => []),
   ]);
 
   sharedCatalogCache = {
@@ -292,6 +295,7 @@ async function getSharedCatalog(forceRefresh = false): Promise<SharedCatalog> {
     poDocs,
     qpDocs,
     opsPrepBatchDocs,
+    opsPrepEventDocs,
     expiresAt: Date.now() + CACHE_TTL_MS,
   };
   return sharedCatalogCache;
@@ -360,6 +364,7 @@ export async function getTrackingSnapshot(
     poDocs,
     qpDocs,
     opsPrepBatchDocs,
+    opsPrepEventDocs,
   } = catalog;
   const storeItemDocs: Record<string, unknown>[] = [
     ...opsItemDocs.map((o): Record<string, unknown> => ({ ...o, manualEntry: true, opsOnly: true })),
@@ -1092,6 +1097,175 @@ export async function getTrackingSnapshot(
     }
   }
 
+  // Downstream Restaurant Usage, Bulk Preparation & Event Indices for Complete Continuous Trace
+  interface DownstreamUsageTrace {
+    id: string;
+    date: string;
+    itemName: string;
+    qty: number;
+    unit: string;
+    reason: string;
+    notes: string;
+    usedBy: string;
+    restaurantName: string;
+  }
+  const usageByBatchCode = new Map<string, DownstreamUsageTrace[]>();
+  for (const u of scopedOpsUsage) {
+    const uEntry = {
+      id: str(u.id),
+      date: str(u.date) || shortDate(str(u.createdAt)),
+      itemName: str(u.itemName, 'Item'),
+      qty: num(u.quantity),
+      unit: str(u.unit, 'kg'),
+      reason: str(u.reason, 'Kitchen Usage'),
+      notes: str(u.notes),
+      usedBy: str(u.usedBy, 'Chef'),
+      restaurantName: str(u.restaurantName, restaurant.name),
+    };
+    const breakdown = Array.isArray(u.fifoBreakdown)
+      ? (u.fifoBreakdown as Record<string, unknown>[])
+      : [];
+    for (const br of breakdown) {
+      const bCode = str(br.batchCode).trim();
+      if (!bCode) continue;
+      const list = usageByBatchCode.get(bCode) ?? [];
+      list.push({ ...uEntry, qty: num(br.deductedQty, uEntry.qty) });
+      usageByBatchCode.set(bCode, list);
+    }
+  }
+
+  interface BulkPrepUsageTrace {
+    batchNo: string;
+    batchCode: string;
+    prepName: string;
+    qty: number;
+    unit: string;
+    date: string;
+    status: string;
+    restaurantName: string;
+  }
+  const bulkPrepBySourceBatch = new Map<string, BulkPrepUsageTrace[]>();
+  const scopedPrepBatches = opsPrepBatchDocs.filter((b) => {
+    const day = str(b.producedAt).slice(0, 10);
+    if (day && day < cutoffDate) return false;
+    return matchesSelectedScopeName(
+      str(b.restaurantName),
+      str(b.restaurantId) || undefined,
+      HOUNSLOW_USER_ID
+    );
+  });
+  for (const b of scopedPrepBatches) {
+    const batchNo = str(b.batchNo || b.id);
+    const batchCode = str(b.batchCode);
+    const prepName = str(b.prepName, 'Bulk Preparation');
+    const date = shortDate(str(b.producedAt));
+    const status = str(b.approvalStatus, 'pending-approval');
+    const rName = str(b.restaurantName, restaurant.name);
+    const issued = Array.isArray(b.issued) ? (b.issued as Record<string, unknown>[]) : [];
+    for (const is of issued) {
+      const srcCodes = [str(is.rawBatchCode), str(is.prepBatchNo)].filter(Boolean);
+      for (const sc of srcCodes) {
+        const list = bulkPrepBySourceBatch.get(sc) ?? [];
+        list.push({
+          batchNo,
+          batchCode,
+          prepName,
+          qty: num(is.quantity),
+          unit: str(is.unit, 'kg'),
+          date,
+          status,
+          restaurantName: rName,
+        });
+        bulkPrepBySourceBatch.set(sc, list);
+      }
+    }
+  }
+
+  const prepEventsByBatchNo = new Map<string, Record<string, unknown>[]>();
+  for (const ev of opsPrepEventDocs) {
+    const day = str(ev.at).slice(0, 10);
+    if (day && day < cutoffDate) continue;
+    if (
+      !matchesSelectedScopeName(
+        str(ev.restaurantName),
+        str(ev.restaurantId) || undefined,
+        HOUNSLOW_USER_ID
+      )
+    ) {
+      continue;
+    }
+    const bNo = str(ev.batchNo);
+    if (!bNo) continue;
+    const arr = prepEventsByBatchNo.get(bNo) ?? [];
+    arr.push(ev);
+    prepEventsByBatchNo.set(bNo, arr);
+  }
+
+  const appendDownstreamNodes = (
+    uidPrefix: string,
+    batchCodes: string[],
+    nodes: TraceNode[],
+    linkedOrders: UnifiedBatchRecord['hounslowOrders'],
+    itemNameHint?: string
+  ) => {
+    const acceptedOrds = linkedOrders.filter((o) =>
+      ['accepted', 'received', 'delivered'].includes(o.orderStatus.toLowerCase())
+    );
+    acceptedOrds.slice(0, 5).forEach((ord, idx) => {
+      nodes.push({
+        id: `${uidPrefix}-rcpt-${idx}`,
+        type: 'receipt',
+        label: `Received into ${ord.restaurantName} Inventory`,
+        detail: `${ord.orderId} accepted · ${ord.itemTitle} ready for FIFO usage`,
+        date: shortDate(ord.createdAt),
+        quantity: `${ord.quantity} units`,
+        location: ord.restaurantName,
+        refCode: ord.orderId,
+        status: 'ok',
+      });
+    });
+
+    const seenUsageIds = new Set<string>();
+    for (const bc of batchCodes) {
+      for (const u of usageByBatchCode.get(bc) ?? []) {
+        const uKey = `${u.id}-${bc}`;
+        if (seenUsageIds.has(uKey)) continue;
+        seenUsageIds.add(uKey);
+        if (itemNameHint && u.itemName.toLowerCase() !== itemNameHint.toLowerCase() && !u.notes.includes(bc)) {
+          continue;
+        }
+        nodes.push({
+          id: `${uidPrefix}-use-${uKey}`,
+          type: 'usage',
+          label: `FIFO Stock Usage (${u.reason})`,
+          detail: `${u.itemName} · ${u.notes || 'Kitchen deduction'} · by ${u.usedBy}`,
+          date: u.date,
+          quantity: `-${u.qty} ${u.unit}`,
+          location: u.restaurantName,
+          refCode: bc,
+          status: 'ok',
+        });
+      }
+
+      for (const bp of bulkPrepBySourceBatch.get(bc) ?? []) {
+        const bKey = `${bp.batchNo}-${bc}`;
+        if (seenUsageIds.has(bKey)) continue;
+        seenUsageIds.add(bKey);
+        nodes.push({
+          id: `${uidPrefix}-bp-${bKey}`,
+          type: 'bulk_prep',
+          label: `Used in Bulk Prep: ${bp.prepName}`,
+          detail: `Issued FIFO batch ${bc} -> Julian batch ${bp.batchNo} (${bp.status})`,
+          date: bp.date,
+          quantity: `${bp.qty} ${bp.unit}`,
+          location: bp.restaurantName,
+          refCode: bp.batchNo,
+          status: bp.status === 'rejected' ? 'alert' : 'ok',
+        });
+      }
+    }
+  };
+
   // 4. Unified Batches (Type 1: Production Batches + Type 2: Raw/GRN Batches)
   const productionRecords: UnifiedBatchRecord[] = batchDocs.map((b) => {
     const uid = str(b.id);
@@ -1223,6 +1397,8 @@ export async function getTrackingSnapshot(
       });
     });
 
+    appendDownstreamNodes(uid, [batchCode].filter(Boolean), nodes, linkedOrders, recipeName);
+
     const unitCost = num(ckItem?.topLevelCostPrice || ckItem?.actualPriceBase);
 
     return {
@@ -1318,6 +1494,14 @@ export async function getTrackingSnapshot(
       });
     });
 
+    appendDownstreamNodes(
+      uid,
+      [batchCode].filter(Boolean),
+      nodes,
+      linkedOrders,
+      str(si.itemName || ckItem?.name) || undefined
+    );
+
     return {
       uid,
       batchType: 'raw_grn',
@@ -1343,11 +1527,185 @@ export async function getTrackingSnapshot(
     };
   });
 
-  const batches: UnifiedBatchRecord[] = [...productionRecords, ...rawGrnRecords]
-    .filter((b) => b.date >= cutoffDate || b.hounslowOrders.length > 0)
+  const existingRawCodes = new Set(rawGrnRecords.map((r) => `${r.batchCode}|${r.itemName.toLowerCase()}`));
+  const poQpRawRecords: UnifiedBatchRecord[] = [];
+  for (const inv of [...vendorPoInvoices, ...vendorQpInvoices]) {
+    for (const line of inv.items) {
+      const code = line.batchCodes[0] || inv.invoiceNo || inv.id;
+      const dedupKey = `${code}|${line.title.trim().toLowerCase()}`;
+      if (!code || existingRawCodes.has(dedupKey)) continue;
+      existingRawCodes.add(dedupKey);
+      const uid = `poqp-${inv.id}-${line.title.replace(/\W+/g, '').slice(0, 8)}`;
+      const linkedOrd: UnifiedBatchRecord['hounslowOrders'] = [
+        {
+          orderId: inv.id,
+          restaurantName: inv.restaurantName,
+          createdAt: inv.createdAt,
+          itemTitle: line.title,
+          quantity: line.quantity,
+          orderStatus: inv.orderStatus,
+        },
+      ];
+      const nodes: TraceNode[] = [
+        {
+          id: `${uid}-intake`,
+          type: 'ingredient',
+          label: `${inv.sourceType === 'quick_purchase' ? 'Quick Purchase' : 'Vendor PO GRN'} (${code})`,
+          detail: `${line.title} · Supplier: ${inv.vendorName || line.brand} · Invoice ${inv.invoiceNo || inv.id}`,
+          date: shortDate(inv.createdAt),
+          quantity: `${line.quantity} ${line.units}`,
+          location: inv.restaurantName,
+          refCode: code,
+          status: 'ok',
+        },
+      ];
+      appendDownstreamNodes(uid, [code], nodes, linkedOrd, line.title);
+      poQpRawRecords.push({
+        uid,
+        batchType: 'raw_grn',
+        batchCode: code,
+        batchId: inv.invoiceNo || inv.id,
+        itemName: line.title,
+        itemId: line.ckMappedItemId,
+        category: inv.sourceType === 'quick_purchase' ? 'Quick Purchase' : 'Vendor PO GRN',
+        supplierOrStation: inv.vendorName || line.brand,
+        date: shortDate(inv.createdAt),
+        unit: line.units,
+        qtyInitial: line.quantity,
+        qtyRemaining: line.quantity,
+        qtyAllocatedToHounslow: line.quantity,
+        unitCost: line.price,
+        status: inv.orderStatus || 'received',
+        hounslowOrders: linkedOrd,
+        hounslowWaste: [],
+        ingredientsUsed: [],
+        packingResults: [],
+        nodes,
+      });
+    }
+  }
+
+  const bulkPrepRecords: UnifiedBatchRecord[] = scopedPrepBatches.map((b) => {
+    const batchNo = str(b.batchNo || b.id);
+    const julianCode = str(b.batchCode);
+    const prepName = str(b.prepName, 'Bulk Preparation');
+    const unit = str(b.unit, 'kg');
+    const actualYield = num(b.actualYield || b.targetYield);
+    const issuedRaw = Array.isArray(b.issued) ? (b.issued as Record<string, unknown>[]) : [];
+    const ingredientsUsed = issuedRaw.map((is) => ({
+      itemId: str(is.sku),
+      itemName: str(is.name, 'Ingredient'),
+      unitType: str(is.unit, 'kg'),
+      requiredQty: num(is.quantity),
+      issuedQty: num(is.quantity),
+      grnBatchNumbers: [str(is.rawBatchCode || is.prepBatchNo)].filter(Boolean),
+    }));
+
+    const eventsForBatch = prepEventsByBatchNo.get(batchNo) ?? [];
+    let consumed = 0;
+    const nodes: TraceNode[] = [];
+    const allSrcCodes = ingredientsUsed.flatMap((i) => i.grnBatchNumbers);
+    if (ingredientsUsed.length > 0) {
+      nodes.push({
+        id: `bp-${batchNo}-ing`,
+        type: 'ingredient',
+        label: 'Raw & FIFO Ingredients Issued',
+        detail: ingredientsUsed
+          .map((i) => `${i.itemName} (${i.issuedQty} ${i.unitType}${i.grnBatchNumbers[0] ? ` · #${i.grnBatchNumbers[0]}` : ''})`)
+          .join(', '),
+        date: shortDate(str(b.producedAt)),
+        quantity: `${ingredientsUsed.length} ingredient(s)`,
+        location: str(b.restaurantName, restaurant.name),
+        refCode: allSrcCodes.join(', ') || undefined,
+        status: 'ok',
+      });
+    }
+
+    nodes.push({
+      id: `bp-${batchNo}-run`,
+      type: 'bulk_prep',
+      label: `Bulk Preparation Batch ${batchNo}`,
+      detail: `${prepName} (Julian ${julianCode}) · Prepared by ${str(b.preparedBy, 'Chef')}${str(b.approvedBy) ? ` · Approved by ${str(b.approvedBy)}` : ''} · £${num(b.unitCost).toFixed(2)}/${unit}`,
+      date: shortDate(str(b.producedAt)),
+      quantity: `${actualYield} ${unit}`,
+      location: `${str(b.restaurantName, restaurant.name)} · ${str(b.storageLocation, 'Kitchen')}`,
+      refCode: batchNo,
+      status: str(b.approvalStatus) === 'rejected' ? 'alert' : 'ok',
+    });
+
+    for (const ev of eventsForBatch) {
+      const evType = str(ev.type, 'usage');
+      const qty = num(ev.quantity);
+      if (['usage', 'wastage', 'expired', 'spoiled', 'rejected', 'transfer-out'].includes(evType)) {
+        consumed += qty;
+      } else if (evType === 'adjustment') {
+        consumed -= qty;
+      }
+      const isWaste = ['wastage', 'expired', 'spoiled', 'rejected'].includes(evType);
+      nodes.push({
+        id: `bp-${batchNo}-ev-${str(ev.id)}`,
+        type: isWaste ? 'wastage' : evType === 'transfer-out' ? 'bulk_prep' : 'usage',
+        label: `Prepared Stock ${evType.toUpperCase()}`,
+        detail: `${str(ev.note) || 'Prepared batch movement'} · by ${str(ev.by, 'Staff')}`,
+        date: shortDate(str(ev.at)),
+        quantity: `${qty} ${unit}`,
+        location: str(ev.restaurantName, restaurant.name),
+        refCode: batchNo,
+        status: isWaste ? 'warning' : 'ok',
+      });
+    }
+
+    for (const subUse of bulkPrepBySourceBatch.get(batchNo) ?? []) {
+      nodes.push({
+        id: `bp-${batchNo}-sub-${subUse.batchNo}`,
+        type: 'bulk_prep',
+        label: `Used in Sub-Prep: ${subUse.prepName}`,
+        detail: `Issued to ${subUse.batchNo} (${subUse.status})`,
+        date: subUse.date,
+        quantity: `${subUse.qty} ${subUse.unit}`,
+        location: subUse.restaurantName,
+        refCode: subUse.batchNo,
+        status: 'ok',
+      });
+    }
+
+    const approval = str(b.approvalStatus, 'pending-approval');
+    return {
+      uid: `bulk-${batchNo}`,
+      batchType: 'bulk_prep',
+      batchCode: batchNo,
+      batchId: julianCode || str(b.prepId),
+      itemName: prepName,
+      itemId: str(b.prepId),
+      category: 'Bulk Preparation',
+      supplierOrStation: `${str(b.restaurantName, restaurant.name)} Kitchen`,
+      date: shortDate(str(b.producedAt)),
+      completedAt: str(b.producedAt),
+      expiryDate: str(b.expiryDate) || undefined,
+      unit,
+      qtyInitial: actualYield,
+      qtyRemaining: Number(Math.max(0, actualYield - consumed).toFixed(3)),
+      qtyAllocatedToHounslow: 0,
+      unitCost: num(b.unitCost),
+      status: approval === 'approved' ? 'completed' : approval === 'rejected' ? 'cancelled' : 'in_progress',
+      hounslowOrders: [],
+      hounslowWaste: [],
+      ingredientsUsed,
+      packingResults: [],
+      nodes,
+    };
+  });
+
+  const batches: UnifiedBatchRecord[] = [
+    ...bulkPrepRecords,
+    ...productionRecords,
+    ...rawGrnRecords,
+    ...poQpRawRecords,
+  ]
+    .filter((b) => b.date >= cutoffDate || b.hounslowOrders.length > 0 || b.batchType === 'bulk_prep')
     .sort((a, b) => {
-      const aLinked = a.hounslowOrders.length > 0 ? 1 : 0;
-      const bLinked = b.hounslowOrders.length > 0 ? 1 : 0;
+      const aLinked = a.hounslowOrders.length > 0 || a.batchType === 'bulk_prep' ? 1 : 0;
+      const bLinked = b.hounslowOrders.length > 0 || b.batchType === 'bulk_prep' ? 1 : 0;
       if (aLinked !== bLinked) return bLinked - aLinked;
       return b.date.localeCompare(a.date);
     });
@@ -1845,6 +2203,38 @@ export async function getTrackingSnapshot(
 
   recipes.sort((a, b) => b.hounslowTotalSales - a.hounslowTotalSales);
 
+  // Attach downstream Recipe Costing nodes to every matching batch in Batch Genealogy
+  const recipesByBatchCode = new Map<string, HounslowRecipeCostRow[]>();
+  for (const rec of recipes) {
+    for (const bc of rec.batchCodes) {
+      const arr = recipesByBatchCode.get(bc) ?? [];
+      if (!arr.some((x) => x.id === rec.id)) arr.push(rec);
+      recipesByBatchCode.set(bc, arr);
+    }
+  }
+  for (const batch of batches) {
+    const linkedRecs = Array.from(
+      new Set([
+        ...(recipesByBatchCode.get(batch.batchCode) ?? []),
+        ...(recipesByBatchCode.get(batch.batchId) ?? []),
+      ])
+    );
+    for (const rec of linkedRecs) {
+      if (batch.nodes.some((n) => n.id === `${batch.uid}-rec-${rec.id}`)) continue;
+      batch.nodes.push({
+        id: `${batch.uid}-rec-${rec.id}`,
+        type: 'recipe',
+        label: `Used in Recipe: ${rec.menuItem}`,
+        detail: `${rec.recipeCode} (${rec.category}) · Selling £${rec.sellingPrice.toFixed(2)}/${rec.yieldUnit} · Actual Cost £${rec.costPerUnit.toFixed(2)} (${rec.grossMarginPct.toFixed(1)}% margin)`,
+        date: batch.date,
+        quantity: `${rec.yieldQty} ${rec.yieldUnit}`,
+        location: restaurant.name,
+        refCode: rec.recipeCode,
+        status: 'ok',
+      });
+    }
+  }
+
   // 7. Product Journeys
   const journeys: HounslowProductJourney[] = [];
   for (const ord of orders.slice(0, 45)) {
@@ -1965,6 +2355,49 @@ export async function getTrackingSnapshot(
         cost: `£${line.lineTotal.toFixed(2)}`,
         status: 'completed',
       });
+
+      if (['accepted', 'received', 'delivered'].includes(ord.orderStatus.toLowerCase())) {
+        steps.push({
+          step: stepNum++,
+          type: 'order',
+          title: 'Accepted into Restaurant Inventory',
+          description: `${line.title} added to ${ord.restaurantName} FIFO stock (${line.batchCodes.join(', ') || 'No batch'})`,
+          date: shortDate(ord.updatedAt || ord.createdAt),
+          location: ord.restaurantName,
+          reference: ord.id,
+          quantity: `${line.quantity} ${line.units}`,
+          status: 'completed',
+        });
+      }
+
+      for (const bc of line.batchCodes) {
+        for (const u of usageByBatchCode.get(bc) ?? []) {
+          steps.push({
+            step: stepNum++,
+            type: 'production',
+            title: `FIFO Stock Usage (${u.reason})`,
+            description: `${u.itemName} · ${u.notes || 'Kitchen consumption'} · by ${u.usedBy}`,
+            date: u.date,
+            location: u.restaurantName,
+            reference: bc,
+            quantity: `-${u.qty} ${u.unit}`,
+            status: 'completed',
+          });
+        }
+        for (const bp of bulkPrepBySourceBatch.get(bc) ?? []) {
+          steps.push({
+            step: stepNum++,
+            type: 'production',
+            title: `Used in Bulk Prep: ${bp.prepName}`,
+            description: `FIFO batch ${bc} produced Julian batch ${bp.batchNo} (${bp.status})`,
+            date: bp.date,
+            location: bp.restaurantName,
+            reference: bp.batchNo,
+            quantity: `${bp.qty} ${bp.unit}`,
+            status: 'completed',
+          });
+        }
+      }
 
       const matchingWaste = wastage.find(
         (w) =>

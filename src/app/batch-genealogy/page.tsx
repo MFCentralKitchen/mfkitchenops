@@ -16,6 +16,9 @@ import {
   RefreshCw,
   Layers,
   ExternalLink,
+  Flame,
+  UtensilsCrossed,
+  Activity,
 } from 'lucide-react';
 import { useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
 import { UnifiedBatchRecord } from '@/lib/tracking/types';
@@ -27,6 +30,9 @@ const typeIcons: Record<string, React.ReactNode> = {
   dispatch: <Truck size={14} />,
   receipt: <PackageCheck size={14} />,
   order: <ShoppingCart size={14} />,
+  usage: <Activity size={14} />,
+  bulk_prep: <Flame size={14} />,
+  recipe: <UtensilsCrossed size={14} />,
   wastage: <AlertTriangle size={14} />,
 };
 
@@ -37,6 +43,9 @@ const typeColors: Record<string, string> = {
   dispatch: '#F9B233',
   receipt: '#0EA5E9',
   order: '#ED1C24',
+  usage: '#0D9488',
+  bulk_prep: '#7C3AED',
+  recipe: '#EA580C',
   wastage: '#EF4444',
 };
 
@@ -54,7 +63,7 @@ function BatchGenealogyInner() {
   const { data, loading, error, refresh } = useHounslowTracking();
 
   const [search, setSearch] = useState(initialBatchParam);
-  const [typeFilter, setTypeFilter] = useState<'all' | 'production' | 'raw_grn' | 'hounslow'>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | 'production' | 'raw_grn' | 'bulk_prep' | 'hounslow'>('all');
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
 
   useEffect(() => {
@@ -70,6 +79,7 @@ function BatchGenealogyInner() {
     return batches.filter((b) => {
       if (typeFilter === 'production' && b.batchType !== 'production') return false;
       if (typeFilter === 'raw_grn' && b.batchType !== 'raw_grn') return false;
+      if (typeFilter === 'bulk_prep' && b.batchType !== 'bulk_prep') return false;
       if (typeFilter === 'hounslow' && b.hounslowOrders.length === 0) return false;
       if (!q) return true;
       return (
@@ -77,7 +87,8 @@ function BatchGenealogyInner() {
         b.batchId.toLowerCase().includes(q) ||
         b.itemName.toLowerCase().includes(q) ||
         b.hounslowOrders.some((o) => o.orderId.toLowerCase().includes(q)) ||
-        b.ingredientsUsed.some((i) => i.grnBatchNumbers.some((g) => g.toLowerCase().includes(q)))
+        b.ingredientsUsed.some((i) => i.grnBatchNumbers.some((g) => g.toLowerCase().includes(q))) ||
+        b.nodes.some((n) => (n.refCode ?? '').toLowerCase().includes(q) || n.detail.toLowerCase().includes(q))
       );
     });
   }, [batches, search, typeFilter]);
@@ -101,6 +112,7 @@ function BatchGenealogyInner() {
 
   const prodCount = batches.filter((b) => b.batchType === 'production').length;
   const rawCount = batches.filter((b) => b.batchType === 'raw_grn').length;
+  const bulkPrepCount = batches.filter((b) => b.batchType === 'bulk_prep').length;
   const hounslowLinkedCount = batches.filter((b) => b.hounslowOrders.length > 0).length;
 
   return (
@@ -118,18 +130,22 @@ function BatchGenealogyInner() {
       </div>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
         <div className="metric-card">
           <p className="label-text">Total Tracked Batches</p>
           <p className="metric-value">{batches.length}</p>
         </div>
         <div className="metric-card">
-          <p className="label-text">Type 1 · CK Production Batches</p>
+          <p className="label-text">CK Production Batches</p>
           <p className="metric-value" style={{ color: '#166534' }}>{prodCount}</p>
         </div>
         <div className="metric-card">
-          <p className="label-text">Type 2 · Raw / GRN Batches</p>
+          <p className="label-text">Raw / GRN &amp; PO Batches</p>
           <p className="metric-value" style={{ color: '#1E40AF' }}>{rawCount}</p>
+        </div>
+        <div className="metric-card">
+          <p className="label-text">Bulk Prep Batches</p>
+          <p className="metric-value" style={{ color: '#6D28D9' }}>{bulkPrepCount}</p>
         </div>
         <div className="metric-card">
           <p className="label-text">Linked to Orders</p>
@@ -147,9 +163,10 @@ function BatchGenealogyInner() {
       <div className="flex flex-wrap gap-2 mb-5">
         {[
           { id: 'all', label: `All Batches (${batches.length})` },
+          { id: 'bulk_prep', label: `Bulk Prep (${bulkPrepCount})` },
           { id: 'hounslow', label: `Order Linked (${hounslowLinkedCount})` },
           { id: 'production', label: `Production Batches (${prodCount})` },
-          { id: 'raw_grn', label: `Raw / GRN Batches (${rawCount})` },
+          { id: 'raw_grn', label: `Raw / GRN (${rawCount})` },
         ].map((tab) => (
           <button
             key={tab.id}
@@ -217,11 +234,25 @@ function BatchGenealogyInner() {
                                 fontWeight: 700,
                                 padding: '1px 6px',
                                 borderRadius: 4,
-                                background: b.batchType === 'production' ? '#DCFCE7' : '#DBEAFE',
-                                color: b.batchType === 'production' ? '#166534' : '#1E40AF',
+                                background:
+                                  b.batchType === 'production'
+                                    ? '#DCFCE7'
+                                    : b.batchType === 'bulk_prep'
+                                      ? '#EDE9FE'
+                                      : '#DBEAFE',
+                                color:
+                                  b.batchType === 'production'
+                                    ? '#166534'
+                                    : b.batchType === 'bulk_prep'
+                                      ? '#5B21B6'
+                                      : '#1E40AF',
                               }}
                             >
-                              {b.batchType === 'production' ? 'CK PROD' : 'RAW/GRN'}
+                              {b.batchType === 'production'
+                                ? 'CK PROD'
+                                : b.batchType === 'bulk_prep'
+                                  ? 'BULK PREP'
+                                  : 'RAW/GRN'}
                             </span>
                             <span style={{ fontSize: 12.5, fontWeight: 700, fontFamily: 'monospace' }}>
                               {b.batchCode}
@@ -272,11 +303,25 @@ function BatchGenealogyInner() {
                         fontWeight: 700,
                         padding: '2px 8px',
                         borderRadius: 4,
-                        background: selectedBatch.batchType === 'production' ? '#DCFCE7' : '#DBEAFE',
-                        color: selectedBatch.batchType === 'production' ? '#166534' : '#1E40AF',
+                        background:
+                          selectedBatch.batchType === 'production'
+                            ? '#DCFCE7'
+                            : selectedBatch.batchType === 'bulk_prep'
+                              ? '#EDE9FE'
+                              : '#DBEAFE',
+                        color:
+                          selectedBatch.batchType === 'production'
+                            ? '#166534'
+                            : selectedBatch.batchType === 'bulk_prep'
+                              ? '#5B21B6'
+                              : '#1E40AF',
                       }}
                     >
-                      {selectedBatch.batchType === 'production' ? 'Production Batch (ck_batches)' : 'Raw / GRN Batch (ck_stock_in)'}
+                      {selectedBatch.batchType === 'production'
+                        ? 'CK Production Batch'
+                        : selectedBatch.batchType === 'bulk_prep'
+                          ? 'Bulk Preparation Julian Batch'
+                          : 'Raw / GRN / PO Batch'}
                     </span>
                     <span style={{ fontSize: 12, fontFamily: 'monospace', color: 'var(--muted-foreground)' }}>
                       {selectedBatch.batchId}
@@ -386,7 +431,28 @@ function BatchGenealogyInner() {
                         <span style={{ fontWeight: 600 }}>{node.quantity}</span>
                         <span style={{ color: 'var(--muted-foreground)' }}>{node.location}</span>
                         {node.refCode && (
-                          <span style={{ fontFamily: 'monospace', color: 'var(--primary)' }}>Ref: {node.refCode}</span>
+                          <span className="flex flex-wrap items-center gap-1" style={{ fontFamily: 'monospace', color: 'var(--primary)' }}>
+                            Ref:{' '}
+                            {node.refCode.split(',').map((part) => {
+                              const code = part.trim();
+                              const linkedMatch = batches.find(
+                                (b) => b.batchCode === code || b.batchId === code
+                              );
+                              return linkedMatch && linkedMatch.uid !== selectedBatch.uid ? (
+                                <button
+                                  key={code}
+                                  type="button"
+                                  onClick={() => setSelectedUid(linkedMatch.uid)}
+                                  className="underline font-semibold hover:opacity-80"
+                                  style={{ background: 'transparent', border: 'none', color: 'var(--primary)', cursor: 'pointer', padding: 0 }}
+                                >
+                                  {code}
+                                </button>
+                              ) : (
+                                <span key={code}>{code}</span>
+                              );
+                            })}
+                          </span>
                         )}
                       </div>
                     </div>
