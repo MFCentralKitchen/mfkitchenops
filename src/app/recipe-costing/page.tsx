@@ -15,8 +15,6 @@ import {
   Calculator,
   X,
   Save,
-  Flame,
-  Copy,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
@@ -28,9 +26,7 @@ import {
   PreparationMaster,
   activePrepVersion,
   buildPreparedInventoryBatches,
-  estimateIngredientLineCost,
   estimatePrepVersionCost,
-  inferBaseType,
   latestPrepUnitCost,
 } from '@/lib/tracking/bulkPrepTypes';
 import {
@@ -221,7 +217,6 @@ function buildRecipeRowFromDraft(draft: RecipeEditorDraft, existing?: HounslowRe
 export default function RecipeCostingPage() {
   const { selectedRestaurantId } = useAuth();
   const { data, loading, error, refresh } = useHounslowTracking();
-  const [sourceTab, setSourceTab] = useState<'all' | 'recipes' | 'bulk_approved'>('all');
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
@@ -270,134 +265,14 @@ export default function RecipeCostingPage() {
   );
   const recipeData = useMemo(() => data?.recipes ?? [], [data?.recipes]);
 
-  type BulkApprovedCostRow = HounslowRecipeCostRow & {
-    isBulkPrepApproved: true;
-    approvedVersion: number;
-    approvedBatchCount: number;
-    latestBatchUnitCost: number;
-    estimatedUnitCost: number;
-    prepSource: PreparationMaster;
-  };
-
-  const approvedBulkRows = useMemo<BulkApprovedCostRow[]>(() => {
-    const out: BulkApprovedCostRow[] = [];
-    for (const p of bulkPreps) {
-      if (!p.active) continue;
-      const v = activePrepVersion(p);
-      if (!v || v.status !== 'approved') continue;
-
-      const est = estimatePrepVersionCost(v, currentInventory, bulkPreps, bulkBatches);
-      const approvedBatches = bulkBatches
-        .filter((b) => b.prepId === p.id && b.approvalStatus === 'approved')
-        .sort((a, b) => b.producedAt.localeCompare(a.producedAt));
-      const latestBatchCost = latestPrepUnitCost(bulkBatches, p.id);
-      const actualUnitCost = latestBatchCost > 0 ? latestBatchCost : Number(est.unitCost.toFixed(2));
-      const producedQtyTotal = Number(
-        approvedBatches.reduce((s, b) => s + (b.actualYield || 0), 0).toFixed(2)
-      );
-      const totalProducedCost = Number(
-        approvedBatches.reduce((s, b) => s + (b.totalCost || 0), 0).toFixed(2)
-      );
-      const latestIssued = approvedBatches[0]?.issued ?? [];
-
-      const components: RecipeComponentCost[] = v.ingredients.map((ing) => {
-        const line = estimateIngredientLineCost(ing, currentInventory, bulkPreps, bulkBatches);
-        const inv = !ing.isPrep
-          ? currentInventory.find(
-              (x) =>
-                x.id === ing.sku ||
-                x.sku === ing.sku ||
-                x.ckItemId === ing.sku ||
-                x.name.toLowerCase() === (ing.name ?? '').toLowerCase()
-            )
-          : undefined;
-        const packMult = inv?.packMultiplierBase || 1000;
-        const baseType = inferBaseType(ing.unit, inv?.baseUnitType || 'kg');
-        const issuedBatchCodes = latestIssued
-          .filter(
-            (is) =>
-              is.sku === ing.sku ||
-              is.name.toLowerCase() === (inv?.name ?? ing.name ?? '').toLowerCase()
-          )
-          .map((is) => is.rawBatchCode || is.prepBatchNo || '')
-          .filter(Boolean);
-        const grnBatchCodes = Array.from(
-          new Set([...issuedBatchCodes, ...(inv?.batchCodes ?? [])])
-        );
-
-        return {
-          itemId: ing.sku,
-          ingredient: inv?.name ?? ing.name ?? ing.sku,
-          quantityBase: Math.round(toBaseUnits(ing.quantity, ing.unit, packMult, baseType)),
-          unit: ing.unit,
-          costPerDisplayUnit: line.ratePerSelectedUnit,
-          portionCost: line.itemCost,
-          availableStockBase: inv ? inv.availableQuantity * packMult : 0,
-          grnBatchCodes,
-        };
-      });
-
-      const batchCodes = Array.from(
-        new Set(approvedBatches.flatMap((b) => [b.batchNo, b.batchCode]).filter(Boolean))
-      );
-
-      out.push({
-        id: `bulk-${p.id}`,
-        recipeCode: p.id,
-        menuItem: p.name,
-        category: p.category,
-        yieldQty: v.expectedYield || 1,
-        yieldUnit: p.unit || 'kg',
-        sellingPrice: 0,
-        ingredientCostTotal: est.total,
-        costPerUnit: actualUnitCost,
-        grossProfitPerUnit: 0,
-        grossMarginPct: 0,
-        foodCostPct: 0,
-        hounslowSoldQty: producedQtyTotal,
-        hounslowTotalSales: 0,
-        hounslowTotalCost: totalProducedCost > 0 ? totalProducedCost : est.total,
-        batchCodes,
-        latestBatchId: approvedBatches[0]?.batchNo,
-        isActive: true,
-        isCustom: false,
-        components,
-        isBulkPrepApproved: true,
-        approvedVersion: v.version,
-        approvedBatchCount: approvedBatches.length,
-        latestBatchUnitCost: latestBatchCost,
-        estimatedUnitCost: est.unitCost,
-        prepSource: p,
-      });
-    }
-    return out;
-  }, [bulkPreps, bulkBatches, currentInventory]);
-
   const categories = useMemo(
-    () => [
-      'All',
-      ...Array.from(
-        new Set([
-          ...recipeData.map((r) => r.category),
-          ...approvedBulkRows.map((b) => b.category),
-        ])
-      ),
-    ],
-    [recipeData, approvedBulkRows]
+    () => ['All', ...Array.from(new Set(recipeData.map((r) => r.category)))],
+    [recipeData]
   );
 
-  type CombinedRecipeRow = HounslowRecipeCostRow | BulkApprovedCostRow;
-
-  const filtered = useMemo<CombinedRecipeRow[]>(() => {
+  const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const baseList: CombinedRecipeRow[] =
-      sourceTab === 'recipes'
-        ? recipeData
-        : sourceTab === 'bulk_approved'
-          ? approvedBulkRows
-          : [...recipeData, ...approvedBulkRows];
-
-    return baseList.filter((r) => {
+    return recipeData.filter((r) => {
       const matchSearch =
         !q ||
         r.menuItem.toLowerCase().includes(q) ||
@@ -410,12 +285,11 @@ export default function RecipeCostingPage() {
         (statusFilter === 'inactive' && !r.isActive);
       return matchSearch && matchCat && matchStatus;
     });
-  }, [sourceTab, recipeData, approvedBulkRows, search, categoryFilter, statusFilter]);
+  }, [recipeData, search, categoryFilter, statusFilter]);
 
-  const filteredCustomRecipes = filtered.filter((r) => !('isBulkPrepApproved' in r));
   const avgFoodCost =
-    filteredCustomRecipes.length > 0
-      ? filteredCustomRecipes.reduce((s, r) => s + r.foodCostPct, 0) / filteredCustomRecipes.length
+    filtered.length > 0
+      ? filtered.reduce((s, r) => s + r.foodCostPct, 0) / filtered.length
       : 0;
   const totalSales = filtered.reduce((s, r) => s + r.hounslowTotalSales, 0);
   const totalIngCost = filtered.reduce((s, r) => s + r.hounslowTotalCost, 0);
@@ -435,9 +309,17 @@ export default function RecipeCostingPage() {
       baseUnitType: string;
     }[] = [];
 
-    for (const row of approvedBulkRows) {
+    for (const p of bulkPreps) {
+      if (!p.active) continue;
+      const v = activePrepVersion(p);
+      if (!v || v.status !== 'approved') continue;
+
+      const est = estimatePrepVersionCost(v, currentInventory, bulkPreps, bulkBatches);
+      const latestBatchCost = latestPrepUnitCost(bulkBatches, p.id);
+      const costPerUnit =
+        latestBatchCost > 0 ? latestBatchCost : Number(est.unitCost.toFixed(2));
       const activeForPrep = livePreparedBatches.filter(
-        (b) => b.prepId === row.recipeCode && b.status === 'active'
+        (b) => b.prepId === p.id && b.status === 'active'
       );
       const availQty = Number(
         activeForPrep.reduce((s, b) => s + (b.qtyRemaining || 0), 0).toFixed(3)
@@ -446,21 +328,23 @@ export default function RecipeCostingPage() {
         new Set(
           (activeForPrep.length > 0
             ? activeForPrep.map((b) => b.batchNo)
-            : row.batchCodes
+            : bulkBatches
+                .filter((b) => b.prepId === p.id && b.approvalStatus === 'approved')
+                .map((b) => b.batchNo)
           ).filter(Boolean)
         )
       );
-      const baseUnitType = inferUnitBaseType(row.yieldUnit);
+      const baseUnitType = inferUnitBaseType(p.unit || 'kg');
       const packMultiplierBase =
         baseUnitType === 'kg' || baseUnitType === 'l' ? 1000 : 1;
 
       list.push({
-        id: row.recipeCode,
-        name: row.menuItem,
-        category: row.category,
-        unit: row.yieldUnit,
+        id: p.id,
+        name: p.name,
+        category: p.category,
+        unit: p.unit || 'kg',
         availQty,
-        costPerUnit: row.costPerUnit > 0 ? row.costPerUnit : Number(row.estimatedUnitCost.toFixed(2)),
+        costPerUnit,
         batchCodes,
         packMultiplierBase,
         baseUnitType,
@@ -468,61 +352,13 @@ export default function RecipeCostingPage() {
     }
 
     return list.sort((a, b) => a.name.localeCompare(b.name));
-  }, [approvedBulkRows, bulkBatches, bulkEvents]);
+  }, [bulkPreps, bulkBatches, bulkEvents, currentInventory]);
 
   const defaultPickerValue = useMemo(() => {
     if (preparedBulkInventory[0]) return `bulk:${preparedBulkInventory[0].id}`;
     if (currentInventory[0]) return `inv:${currentInventory[0].id}`;
     return '';
   }, [preparedBulkInventory, currentInventory]);
-
-  const openCopyBulkToRecipe = (row: BulkApprovedCostRow) => {
-    const v = activePrepVersion(row.prepSource);
-    setPickerItemId(defaultPickerValue);
-    setEditorDraft({
-      id: `custom-${Date.now()}`,
-      isNew: true,
-      menuItem: row.menuItem,
-      recipeCode: row.recipeCode,
-      category: row.category,
-      yieldQty: v?.expectedYield || 1,
-      yieldUnit: row.yieldUnit || 'kg',
-      sellingPrice: Math.max(Number((row.costPerUnit * 3).toFixed(2)), 1),
-      manualActualPrice: null,
-      isActive: true,
-      selectedQty: v?.expectedYield || 1,
-      components: row.components.map((c) => {
-        const inv = currentInventory.find(
-          (i) =>
-            i.id === c.itemId ||
-            i.ckItemId === c.itemId ||
-            i.name.trim().toLowerCase() === c.ingredient.trim().toLowerCase()
-        );
-        const packMult = inv?.packMultiplierBase || 1000;
-        const baseType = inferUnitBaseType(c.unit, inv?.baseUnitType || 'kg');
-        const primaryUnit = inv?.unit || c.unit || 'kg';
-        const primaryCost = inv
-          ? inv.costPerUnit > 0
-            ? inv.costPerUnit
-            : inv.sellingPrice
-          : c.costPerDisplayUnit;
-        const qtyDisplay = Number(fromBaseUnits(c.quantityBase, c.unit, packMult).toFixed(3));
-        return {
-          itemId: c.itemId,
-          ingredient: c.ingredient,
-          qtyDisplay: qtyDisplay > 0 ? qtyDisplay : 1,
-          unit: c.unit || primaryUnit,
-          costPerDisplayUnit: c.costPerDisplayUnit,
-          primaryUnit,
-          primaryCost,
-          packMultiplierBase: packMult,
-          baseUnitType: baseType,
-          availableStockBase: c.availableStockBase,
-          grnBatchCodes: c.grnBatchCodes,
-        };
-      }),
-    });
-  };
 
   const openAddRecipe = () => {
     setPickerItemId(defaultPickerValue);
@@ -797,32 +633,12 @@ export default function RecipeCostingPage() {
         </div>
       </div>
 
-      {/* Source Tabs */}
-      <div className="flex gap-2 mb-5 flex-wrap">
-        {[
-          { key: 'all' as const, label: `All (${recipeData.length + approvedBulkRows.length})` },
-          { key: 'recipes' as const, label: `Recipes (${recipeData.length})` },
-          { key: 'bulk_approved' as const, label: `Approved Bulk Preps (${approvedBulkRows.length})` },
-        ].map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            className={sourceTab === t.key ? 'btn-primary' : 'btn-secondary'}
-            style={{ padding: '7px 14px', fontSize: 13 }}
-            onClick={() => setSourceTab(t.key)}
-          >
-            {t.key === 'bulk_approved' && <Flame size={13} />}
-            {t.label}
-          </button>
-        ))}
-      </div>
-
       {/* Summary */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
         <div className="metric-card">
-          <p className="label-text">Active Recipes &amp; Preps</p>
+          <p className="label-text">Active Recipes</p>
           <p className="metric-value">
-            {recipeData.filter((r) => r.isActive).length} Recipes · {approvedBulkRows.length} Bulk
+            {recipeData.filter((r) => r.isActive).length} / {recipeData.length}
           </p>
         </div>
         <div className="metric-card">
@@ -897,37 +713,21 @@ export default function RecipeCostingPage() {
               ) : filtered.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
-                    {sourceTab === 'bulk_approved'
-                      ? 'No approved bulk preparations yet. Approve a bulk preparation in Bulk Preparation to see it here.'
-                      : recipeData.length === 0 && approvedBulkRows.length === 0
-                        ? 'No recipes added yet. Click "+ Add Recipe" to create a recipe using Current Inventory items.'
-                        : 'No recipes matched your filters.'}
+                    {recipeData.length === 0
+                      ? 'No recipes added yet. Click "+ Add Recipe" to create a recipe using Current Inventory items.'
+                      : 'No recipes matched your filters.'}
                   </td>
                 </tr>
               ) : (
                 filtered.map((r) => {
                   const isExpanded = expandedId === r.id;
-                  const isBulk = 'isBulkPrepApproved' in r;
                   return (
                     <React.Fragment key={r.id}>
                       <tr>
                         <td>
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span style={{ fontSize: 13, fontWeight: 600 }}>{r.menuItem}</span>
-                            {isBulk ? (
-                              <span
-                                style={{
-                                  fontSize: 10,
-                                  fontWeight: 700,
-                                  padding: '1px 6px',
-                                  borderRadius: 4,
-                                  background: '#DCFCE7',
-                                  color: '#166534',
-                                }}
-                              >
-                                BULK APPROVED · v{r.approvedVersion}
-                              </span>
-                            ) : r.isCustom ? (
+                            {r.isCustom && (
                               <span
                                 style={{
                                   fontSize: 10,
@@ -940,7 +740,7 @@ export default function RecipeCostingPage() {
                               >
                                 CUSTOM
                               </span>
-                            ) : null}
+                            )}
                           </div>
                           <div style={{ fontSize: 11, color: 'var(--muted-foreground)', fontFamily: 'monospace' }}>
                             {r.recipeCode} · {r.components.length} ingredients
@@ -950,58 +750,24 @@ export default function RecipeCostingPage() {
                         <td style={{ fontSize: 12 }}>
                           {r.yieldQty} {r.yieldUnit}
                         </td>
-                        <td style={{ fontSize: 12.5, fontWeight: 600 }}>
-                          {isBulk ? (
-                            <span style={{ fontSize: 11.5, color: 'var(--muted-foreground)', fontWeight: 500 }}>
-                              Internal Prep
-                            </span>
-                          ) : (
-                            `£${r.sellingPrice.toFixed(2)}`
-                          )}
-                        </td>
-                        <td style={{ fontSize: 12.5 }}>
-                          <div>£{fmtCost(r.costPerUnit)}</div>
-                          {isBulk && r.latestBatchUnitCost > 0 && (
-                            <div style={{ fontSize: 10.5, color: 'var(--muted-foreground)' }}>
-                              Est: £{fmtCost(r.estimatedUnitCost)}
-                            </div>
-                          )}
+                        <td style={{ fontSize: 12.5, fontWeight: 600 }}>£{r.sellingPrice.toFixed(2)}</td>
+                        <td style={{ fontSize: 12.5 }}>£{fmtCost(r.costPerUnit)}</td>
+                        <td>
+                          <span
+                            style={{
+                              fontSize: 12,
+                              fontWeight: 700,
+                              color: r.grossMarginPct >= 25 ? '#166534' : '#92400E',
+                            }}
+                          >
+                            {r.grossMarginPct.toFixed(1)}%
+                          </span>
                         </td>
                         <td>
-                          {isBulk ? (
-                            <span style={{ fontSize: 11.5, color: 'var(--muted-foreground)' }}>
-                              Batch £{r.ingredientCostTotal.toFixed(2)}
-                            </span>
-                          ) : (
-                            <span
-                              style={{
-                                fontSize: 12,
-                                fontWeight: 700,
-                                color: r.grossMarginPct >= 25 ? '#166534' : '#92400E',
-                              }}
-                            >
-                              {r.grossMarginPct.toFixed(1)}%
-                            </span>
-                          )}
-                        </td>
-                        <td>
-                          {isBulk ? (
-                            <>
-                              <div style={{ fontSize: 12.5, fontWeight: 600 }}>
-                                {r.hounslowSoldQty} {r.yieldUnit}
-                              </div>
-                              <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>
-                                {r.approvedBatchCount} batch(es)
-                              </div>
-                            </>
-                          ) : (
-                            <>
-                              <div style={{ fontSize: 12.5, fontWeight: 600 }}>{r.hounslowSoldQty}</div>
-                              <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>
-                                £{r.hounslowTotalSales.toFixed(2)}
-                              </div>
-                            </>
-                          )}
+                          <div style={{ fontSize: 12.5, fontWeight: 600 }}>{r.hounslowSoldQty}</div>
+                          <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>
+                            £{r.hounslowTotalSales.toFixed(2)}
+                          </div>
                         </td>
                         <td>
                           <div className="flex flex-wrap gap-1 max-w-[180px]">
@@ -1023,35 +789,14 @@ export default function RecipeCostingPage() {
                         </td>
                         <td>
                           <div className="flex items-center gap-1">
-                            {isBulk ? (
-                              <>
-                                <button
-                                  type="button"
-                                  className="btn-secondary"
-                                  style={{ padding: '4px 8px', fontSize: 11.5 }}
-                                  onClick={() => openCopyBulkToRecipe(r)}
-                                >
-                                  <Copy size={12} /> Copy to Recipe
-                                </button>
-                                <Link
-                                  href="/bulk-preparation"
-                                  className="btn-ghost"
-                                  style={{ padding: '4px 6px', fontSize: 11.5 }}
-                                  title="Open Bulk Preparation"
-                                >
-                                  <ExternalLink size={12} />
-                                </Link>
-                              </>
-                            ) : (
-                              <button
-                                type="button"
-                                className="btn-secondary"
-                                style={{ padding: '4px 8px', fontSize: 11.5 }}
-                                onClick={() => openEditRecipe(r)}
-                              >
-                                <Edit3 size={12} /> Qty &amp; Price
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              style={{ padding: '4px 8px', fontSize: 11.5 }}
+                              onClick={() => openEditRecipe(r)}
+                            >
+                              <Edit3 size={12} /> Qty &amp; Price
+                            </button>
                             <button
                               type="button"
                               className="btn-ghost"
