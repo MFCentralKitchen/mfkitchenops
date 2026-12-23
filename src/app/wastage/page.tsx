@@ -3,12 +3,29 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import AppLayout from '@/components/AppLayout';
-import { Search, RefreshCw, Plus, X, Save, Calendar, Image as ImageIcon } from 'lucide-react';
+import {
+  Search,
+  RefreshCw,
+  Plus,
+  X,
+  Save,
+  Calendar,
+  Image as ImageIcon,
+  LayoutGrid,
+  TrendingUp,
+  GitCompare,
+  List,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
 import { HounslowWastageRow } from '@/lib/tracking/types';
 import PaginationBar from '@/components/ui/PaginationBar';
+import {
+  DashboardOverviewView,
+  AnalyticsInsightsView,
+  RestaurantCompareView,
+} from './components/WastageAnalyticsViews';
 
 const WASTE_REASONS = ['Expired / Past Use-By', 'Spoilage / Temperature', 'Prep Trim / Cooking Loss', 'Damaged Packaging', 'Overproduction', 'Other'];
 
@@ -27,6 +44,7 @@ export default function WastagePage() {
   const [restaurantFilter, setRestaurantFilter] = useState('All');
   const [onlyWithImage, setOnlyWithImage] = useState(false);
   const [hideNoWaste, setHideNoWaste] = useState(false);
+  const [activeTab, setActiveTab] = useState<'overview' | 'insights' | 'compare' | 'detailed'>('overview');
   const [previewImage, setPreviewImage] = useState<{ url: string; title: string; subtitle: string } | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -217,6 +235,38 @@ export default function WastagePage() {
   const linkedCount = filtered.filter((w) => w.linkedBatchCodes.length > 0).length;
   const imageCount = filtered.filter((w) => Boolean(w.imageUrl)).length;
 
+  const periodDays = useMemo(() => {
+    if (timePeriod === 'today') return 1;
+    if (timePeriod === '2d') return 2;
+    if (timePeriod === '7d') return 7;
+    if (timePeriod === '30d') return 30;
+    if (timePeriod === '90d') return 90;
+    if (timePeriod === 'custom' && dateFrom && dateTo) {
+      const diff = Math.round(
+        (new Date(dateTo).getTime() - new Date(dateFrom).getTime()) / (1000 * 60 * 60 * 24)
+      ) + 1;
+      return Math.max(1, diff);
+    }
+    const dates = filtered
+      .map((r) => (r.date || '').slice(0, 10))
+      .filter((d) => d.length === 10)
+      .sort();
+    if (dates.length >= 2) {
+      const diff = Math.round(
+        (new Date(dates[dates.length - 1]).getTime() - new Date(dates[0]).getTime()) /
+          (1000 * 60 * 60 * 24)
+      ) + 1;
+      return Math.max(1, diff);
+    }
+    return 1;
+  }, [timePeriod, dateFrom, dateTo, filtered]);
+
+  useEffect(() => {
+    if (!isSuperAdmin && activeTab === 'compare') {
+      setActiveTab('overview');
+    }
+  }, [isSuperAdmin, activeTab]);
+
   useEffect(() => {
     setPage(1);
   }, [search, reasonFilter, restaurantFilter, itemFilter, hideNoWaste, onlyWithImage, timePeriod, dateFrom, dateTo, scopeId]);
@@ -248,28 +298,6 @@ export default function WastagePage() {
           <button className="btn-primary" style={{ padding: '8px 14px' }} onClick={() => setRecordOpen(true)}>
             <Plus size={14} /> Record Wastage
           </button>
-        </div>
-      </div>
-
-      {/* Summary Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-        <div className="metric-card">
-          <p className="label-text">Total Records</p>
-          <p className="metric-value">{filtered.length}</p>
-        </div>
-        <div className="metric-card-alert">
-          <p className="label-text">Total Wastage Value</p>
-          <p className="metric-value" style={{ color: '#991B1B' }}>
-            £{wastageData.reduce((s, w) => s + w.estimatedValue, 0).toFixed(2)}
-          </p>
-        </div>
-        <div className="metric-card">
-          <p className="label-text">Filtered Value</p>
-          <p className="metric-value">£{totalWastageCost.toFixed(2)}</p>
-        </div>
-        <div className="metric-card">
-          <p className="label-text">Batch-Linked Records</p>
-          <p className="metric-value" style={{ color: '#166534' }}>{linkedCount}</p>
         </div>
       </div>
 
@@ -408,8 +436,90 @@ export default function WastagePage() {
         </div>
       </div>
 
-      {/* Table */}
-      <div className="card p-0 overflow-hidden">
+      {/* View Mode Tabs */}
+      <div className="card p-1.5 mb-5 flex flex-wrap items-center gap-1">
+        {(
+          [
+            { id: 'overview', label: 'DASHBOARD OVERVIEW', icon: LayoutGrid },
+            { id: 'insights', label: 'ANALYTICS INSIGHTS', icon: TrendingUp },
+            ...(isSuperAdmin
+              ? [{ id: 'compare' as const, label: 'RESTAURANT COMPARE', icon: GitCompare }]
+              : []),
+            { id: 'detailed', label: 'DETAILED VIEW', icon: List },
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className="flex items-center gap-2 px-4 py-2.5 text-xs font-bold tracking-wide transition-colors rounded-lg"
+              style={{
+                color: active ? '#991B1B' : '#4B5563',
+                background: active ? '#FEF2F2' : 'transparent',
+                borderBottom: active ? '2px solid #991B1B' : '2px solid transparent',
+              }}
+            >
+              <Icon size={15} />
+              <span>{tab.label}</span>
+              {tab.id === 'detailed' && (
+                <span
+                  className="ml-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold"
+                  style={{
+                    background: active ? '#991B1B' : '#E5E7EB',
+                    color: active ? '#FFFFFF' : '#374151',
+                  }}
+                >
+                  {filtered.length}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {activeTab === 'overview' && (
+        <DashboardOverviewView
+          records={filtered}
+          periodDays={periodDays}
+          isSuperAdmin={isSuperAdmin}
+        />
+      )}
+
+      {activeTab === 'insights' && <AnalyticsInsightsView records={filtered} />}
+
+      {activeTab === 'compare' && isSuperAdmin && (
+        <RestaurantCompareView records={filtered} />
+      )}
+
+      {activeTab === 'detailed' && (
+        <>
+          {/* Summary Cards */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-5">
+            <div className="metric-card">
+              <p className="label-text">Filtered Records</p>
+              <p className="metric-value">{filtered.length}</p>
+            </div>
+            <div className="metric-card-alert">
+              <p className="label-text">Total Wastage Value</p>
+              <p className="metric-value" style={{ color: '#991B1B' }}>
+                £{wastageData.reduce((s, w) => s + w.estimatedValue, 0).toFixed(2)}
+              </p>
+            </div>
+            <div className="metric-card">
+              <p className="label-text">Filtered Value</p>
+              <p className="metric-value">£{totalWastageCost.toFixed(2)}</p>
+            </div>
+            <div className="metric-card">
+              <p className="label-text">Batch-Linked Records</p>
+              <p className="metric-value" style={{ color: '#166534' }}>{linkedCount}</p>
+            </div>
+          </div>
+
+          {/* Table */}
+          <div className="card p-0 overflow-hidden">
         <div className="overflow-x-auto">
           <table className="data-table">
             <thead>
@@ -536,6 +646,8 @@ export default function WastagePage() {
           onPageSizeChange={setPageSize}
         />
       </div>
+        </>
+      )}
 
       {previewImage && (
         <div
