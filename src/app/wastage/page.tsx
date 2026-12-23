@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import AppLayout from '@/components/AppLayout';
-import { Search, RefreshCw, Plus, X, Save } from 'lucide-react';
+import { Search, RefreshCw, Plus, X, Save, Calendar, Image as ImageIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
@@ -19,9 +19,15 @@ export default function WastagePage() {
   const [wasteLoading, setWasteLoading] = useState(true);
   const [wasteError, setWasteError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [timePeriod, setTimePeriod] = useState<'today' | '2d' | '7d' | '30d' | '90d' | 'all' | 'custom'>('30d');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [itemFilter, setItemFilter] = useState('All');
   const [reasonFilter, setReasonFilter] = useState('All');
   const [restaurantFilter, setRestaurantFilter] = useState('All');
+  const [onlyWithImage, setOnlyWithImage] = useState(false);
   const [hideNoWaste, setHideNoWaste] = useState(false);
+  const [previewImage, setPreviewImage] = useState<{ url: string; title: string; subtitle: string } | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [recordOpen, setRecordOpen] = useState(false);
@@ -145,6 +151,33 @@ export default function WastagePage() {
     [wastageData]
   );
 
+  const periodCutoff = useMemo(() => {
+    const d = new Date();
+    if (timePeriod === 'today') return d.toISOString().slice(0, 10);
+    if (timePeriod === '2d') {
+      d.setUTCDate(d.getUTCDate() - 2);
+      return d.toISOString().slice(0, 10);
+    }
+    if (timePeriod === '7d') {
+      d.setUTCDate(d.getUTCDate() - 7);
+      return d.toISOString().slice(0, 10);
+    }
+    if (timePeriod === '30d') {
+      d.setUTCDate(d.getUTCDate() - 30);
+      return d.toISOString().slice(0, 10);
+    }
+    if (timePeriod === '90d') {
+      d.setUTCDate(d.getUTCDate() - 90);
+      return d.toISOString().slice(0, 10);
+    }
+    return '';
+  }, [timePeriod]);
+
+  const itemOptions = useMemo(
+    () => ['All', ...Array.from(new Set(wastageData.map((w) => w.itemName).filter(Boolean))).sort()],
+    [wastageData]
+  );
+
   const reasons = useMemo(
     () => ['All', ...Array.from(new Set(wastageData.map((w) => w.reason)))],
     [wastageData]
@@ -156,8 +189,18 @@ export default function WastagePage() {
       if (hideNoWaste && (w.itemType === 'no_waste' || w.reason.toLowerCase() === 'no waste')) {
         return false;
       }
+      if (onlyWithImage && !w.imageUrl) {
+        return false;
+      }
+      if (timePeriod === 'custom') {
+        if (dateFrom && w.date < dateFrom) return false;
+        if (dateTo && w.date > dateTo) return false;
+      } else if (periodCutoff && w.date < periodCutoff) {
+        return false;
+      }
       const matchRest =
         restaurantFilter === 'All' || w.restaurantName === restaurantFilter;
+      const matchItem = itemFilter === 'All' || w.itemName === itemFilter;
       const matchSearch =
         !q ||
         w.itemName.toLowerCase().includes(q) ||
@@ -166,16 +209,17 @@ export default function WastagePage() {
         w.description.toLowerCase().includes(q) ||
         w.linkedBatchCodes.some((c) => c.toLowerCase().includes(q));
       const matchReason = reasonFilter === 'All' || w.reason === reasonFilter;
-      return matchRest && matchSearch && matchReason;
+      return matchRest && matchItem && matchSearch && matchReason;
     });
-  }, [wastageData, search, reasonFilter, restaurantFilter, hideNoWaste]);
+  }, [wastageData, search, reasonFilter, restaurantFilter, itemFilter, hideNoWaste, onlyWithImage, timePeriod, periodCutoff, dateFrom, dateTo]);
 
   const totalWastageCost = filtered.reduce((s, w) => s + w.estimatedValue, 0);
   const linkedCount = filtered.filter((w) => w.linkedBatchCodes.length > 0).length;
+  const imageCount = filtered.filter((w) => Boolean(w.imageUrl)).length;
 
   useEffect(() => {
     setPage(1);
-  }, [search, reasonFilter, restaurantFilter, hideNoWaste, scopeId]);
+  }, [search, reasonFilter, restaurantFilter, itemFilter, hideNoWaste, onlyWithImage, timePeriod, dateFrom, dateTo, scopeId]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -236,43 +280,132 @@ export default function WastagePage() {
       )}
 
       {/* Filters */}
-      <div className="card mb-5 flex flex-wrap gap-3 items-center">
-        <div className="relative flex-1 min-w-[200px]">
-          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--muted-foreground)' }} />
-          <input
-            className="input-field pl-9"
-            placeholder="Search item, staff, restaurant, notes, or batch code..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+      <div className="card mb-5 space-y-3">
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+          <div className="md:col-span-3">
+            <label className="label-text block mb-1">Time Period</label>
+            <div className="relative">
+              <Calendar size={14} className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: 'var(--muted-foreground)' }} />
+              <select
+                className="input-field pl-9"
+                value={timePeriod}
+                onChange={(e) => setTimePeriod(e.target.value as typeof timePeriod)}
+              >
+                <option value="today">Today</option>
+                <option value="2d">Last 2 Days</option>
+                <option value="7d">Last 7 Days</option>
+                <option value="30d">Last 30 Days</option>
+                <option value="90d">Last 90 Days</option>
+                <option value="all">All Time</option>
+                <option value="custom">Custom Date Range</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="md:col-span-3">
+            <label className="label-text block mb-1">Restaurant</label>
+            {isSuperAdmin ? (
+              <select
+                className="input-field"
+                value={restaurantFilter}
+                onChange={(e) => setRestaurantFilter(e.target.value)}
+              >
+                {restaurantOptions.map((r) => (
+                  <option key={r} value={r}>
+                    {r === 'All' ? `All (${data?.restaurant.name ?? 'All Restaurants'})` : r}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type="text"
+                readOnly
+                className="input-field"
+                style={{ background: '#F9FAFB', color: 'var(--muted-foreground)' }}
+                value={data?.restaurant.name ?? user?.restaurant ?? 'Restaurant'}
+              />
+            )}
+          </div>
+
+          <div className="md:col-span-3">
+            <label className="label-text block mb-1">Item Filter</label>
+            <select
+              className="input-field"
+              value={itemFilter}
+              onChange={(e) => setItemFilter(e.target.value)}
+            >
+              {itemOptions.map((it) => (
+                <option key={it} value={it}>
+                  {it === 'All' ? `All Items (${itemOptions.length - 1})` : it}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="md:col-span-3">
+            <label className="label-text block mb-1">Reason</label>
+            <select
+              className="input-field"
+              value={reasonFilter}
+              onChange={(e) => setReasonFilter(e.target.value)}
+            >
+              {reasons.map((r) => (
+                <option key={r}>{r}</option>
+              ))}
+            </select>
+          </div>
         </div>
-        {isSuperAdmin && restaurantOptions.length > 2 && (
-          <select
-            className="input-field"
-            style={{ width: 220 }}
-            value={restaurantFilter}
-            onChange={(e) => setRestaurantFilter(e.target.value)}
-          >
-            {restaurantOptions.map((r) => (
-              <option key={r} value={r}>
-                {r === 'All' ? 'All Restaurants & CK' : r}
-              </option>
-            ))}
-          </select>
+
+        {timePeriod === 'custom' && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <div>
+              <label className="label-text block mb-1">From Date</label>
+              <input
+                type="date"
+                className="input-field"
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="label-text block mb-1">To Date</label>
+              <input
+                type="date"
+                className="input-field"
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+              />
+            </div>
+          </div>
         )}
-        <select className="input-field" style={{ width: 200 }} value={reasonFilter} onChange={(e) => setReasonFilter(e.target.value)}>
-          {reasons.map((r) => (
-            <option key={r}>{r}</option>
-          ))}
-        </select>
-        <label className="flex items-center gap-1.5 text-xs font-medium cursor-pointer" style={{ color: 'var(--muted-foreground)' }}>
-          <input
-            type="checkbox"
-            checked={hideNoWaste}
-            onChange={(e) => setHideNoWaste(e.target.checked)}
-          />
-          Hide &ldquo;No Waste&rdquo;
-        </label>
+
+        <div className="flex flex-wrap gap-3 items-center pt-1">
+          <div className="relative flex-1 min-w-[220px]">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--muted-foreground)' }} />
+            <input
+              className="input-field pl-9"
+              placeholder="Search item, staff, restaurant, notes, or batch code..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+          <label className="flex items-center gap-1.5 text-xs font-medium cursor-pointer" style={{ color: 'var(--muted-foreground)' }}>
+            <input
+              type="checkbox"
+              checked={onlyWithImage}
+              onChange={(e) => setOnlyWithImage(e.target.checked)}
+            />
+            With Photo ({imageCount})
+          </label>
+          <label className="flex items-center gap-1.5 text-xs font-medium cursor-pointer" style={{ color: 'var(--muted-foreground)' }}>
+            <input
+              type="checkbox"
+              checked={hideNoWaste}
+              onChange={(e) => setHideNoWaste(e.target.checked)}
+            />
+            Hide &ldquo;No Waste&rdquo;
+          </label>
+        </div>
       </div>
 
       {/* Table */}
@@ -288,26 +421,27 @@ export default function WastagePage() {
                 <th>Est. Value</th>
                 <th>Reason</th>
                 <th>Logged By</th>
+                <th>Image</th>
                 <th>Linked Batch Codes</th>
               </tr>
             </thead>
             <tbody>
               {loading && wastageData.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
+                  <td colSpan={9} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
                     Loading {data?.restaurant?.name ?? 'restaurant'} wastage records…
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
+                  <td colSpan={9} className="text-center py-8" style={{ color: 'var(--muted-foreground)' }}>
                     No wastage records matched your filters.
                   </td>
                 </tr>
               ) : (
                 paginated.map((w) => (
                   <tr key={w.id}>
-                    <td style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>{w.date}</td>
+                    <td style={{ fontSize: 12, color: 'var(--muted-foreground)', whiteSpace: 'nowrap' }}>{w.date}</td>
                     <td style={{ fontSize: 12, fontWeight: 500 }}>{w.restaurantName}</td>
                     <td>
                       <div style={{ fontSize: 13, fontWeight: 600 }}>{w.itemName}</div>
@@ -316,7 +450,7 @@ export default function WastagePage() {
                         {w.description ? ` · ${w.description}` : ''}
                       </div>
                     </td>
-                    <td style={{ fontSize: 12.5 }}>
+                    <td style={{ fontSize: 12.5, whiteSpace: 'nowrap' }}>
                       {w.quantity} {w.unit}
                     </td>
                     <td style={{ fontSize: 13, fontWeight: 700, color: '#991B1B' }}>
@@ -324,6 +458,52 @@ export default function WastagePage() {
                     </td>
                     <td style={{ fontSize: 12 }}>{w.reason}</td>
                     <td style={{ fontSize: 12 }}>{w.userName}</td>
+                    <td>
+                      {w.imageUrl ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewImage({
+                              url: w.imageUrl!,
+                              title: w.itemName,
+                              subtitle: `${w.restaurantName} · ${w.date} · ${w.quantity} ${w.unit} (£${w.estimatedValue.toFixed(2)})`,
+                            })
+                          }
+                          title="View waste photo"
+                          style={{
+                            width: 40,
+                            height: 40,
+                            padding: 0,
+                            borderRadius: 8,
+                            overflow: 'hidden',
+                            border: '1px solid var(--border)',
+                            cursor: 'pointer',
+                            background: '#F9FAFB',
+                          }}
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={w.imageUrl}
+                            alt={w.itemName}
+                            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                          />
+                        </button>
+                      ) : (
+                        <div
+                          className="flex items-center justify-center rounded-lg border"
+                          style={{
+                            width: 40,
+                            height: 40,
+                            background: '#F3F4F6',
+                            borderColor: 'var(--border)',
+                            color: '#9CA3AF',
+                          }}
+                          title="No photo attached"
+                        >
+                          <ImageIcon size={15} />
+                        </div>
+                      )}
+                    </td>
                     <td>
                       <div className="flex flex-wrap gap-1">
                         {w.linkedBatchCodes.length === 0 ? (
@@ -356,6 +536,42 @@ export default function WastagePage() {
           onPageSizeChange={setPageSize}
         />
       </div>
+
+      {previewImage && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: 'rgba(15, 23, 42, 0.75)' }}
+          onClick={() => setPreviewImage(null)}
+        >
+          <div
+            className="card max-w-2xl w-full p-4 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 style={{ fontSize: 15, fontWeight: 700 }}>{previewImage.title}</h3>
+                <p style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>{previewImage.subtitle}</p>
+              </div>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setPreviewImage(null)}
+                aria-label="Close image preview"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="rounded-xl overflow-hidden border bg-black/5 flex items-center justify-center" style={{ borderColor: 'var(--border)', maxHeight: '70vh' }}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={previewImage.url}
+                alt={previewImage.title}
+                style={{ maxWidth: '100%', maxHeight: '68vh', objectFit: 'contain' }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {recordOpen && (
         <div

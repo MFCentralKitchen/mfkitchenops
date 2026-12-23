@@ -42,8 +42,8 @@ export async function GET(request: NextRequest) {
           ? runQuery({
               from: [{ collectionId: 'wastage' }],
               orderBy: [{ field: { fieldPath: 'date' }, direction: 'DESCENDING' }],
-              limit: 500,
-            }).catch(() => fetchCollection('wastage', 500))
+              limit: 1000,
+            }).catch(() => fetchCollection('wastage', 1000))
           : runQuery({
               from: [{ collectionId: 'wastage' }],
               where: {
@@ -53,9 +53,9 @@ export async function GET(request: NextRequest) {
                   value: { stringValue: scopeKey },
                 },
               },
-              limit: 500,
+              limit: 1000,
             }).catch(() =>
-              fetchCollection('wastage', 500).then((docs) =>
+              fetchCollection('wastage', 1000).then((docs) =>
                 docs.filter((d) => s(d.userId) === scopeKey)
               )
             ),
@@ -84,6 +84,7 @@ export async function GET(request: NextRequest) {
       return {
         id: s(w.id),
         date: dateStr.slice(0, 10),
+        createdAt: created,
         userId: uId,
         restaurantName: rName,
         itemName: s(w.itemName || w.sourceItemName, 'Unknown Item'),
@@ -114,6 +115,7 @@ export async function GET(request: NextRequest) {
       return {
         id: `ck-${s(w.id)}`,
         date: dateStr,
+        createdAt: created,
         userId: 'X2GUykwaUnfi8nHiBsaE',
         restaurantName: 'Central Kitchen (MF CPU)',
         itemName: s(w.itemName, 'CK Item'),
@@ -129,9 +131,19 @@ export async function GET(request: NextRequest) {
       };
     });
 
-    const records = [...restaurantRows, ...ckRows].sort((a, b) =>
-      b.date.localeCompare(a.date)
-    );
+    const records = [...restaurantRows, ...ckRows]
+      .sort((a, b) => {
+        const dCmp = b.date.localeCompare(a.date);
+        if (dCmp !== 0) return dCmp;
+        const ac = (a as HounslowWastageRow & { createdAt?: string }).createdAt ?? '';
+        const bc = (b as HounslowWastageRow & { createdAt?: string }).createdAt ?? '';
+        return bc.localeCompare(ac);
+      })
+      .map((r) => {
+        const clean = { ...r } as HounslowWastageRow & { createdAt?: string };
+        delete clean.createdAt;
+        return clean as HounslowWastageRow;
+      });
 
     return NextResponse.json({
       records,
