@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
 import { HounslowWastageRow } from '@/lib/tracking/types';
+import PaginationBar from '@/components/ui/PaginationBar';
 
 const WASTE_REASONS = ['Expired / Past Use-By', 'Spoilage / Temperature', 'Prep Trim / Cooking Loss', 'Damaged Packaging', 'Overproduction', 'Other'];
 
@@ -21,6 +22,8 @@ export default function WastagePage() {
   const [reasonFilter, setReasonFilter] = useState('All');
   const [restaurantFilter, setRestaurantFilter] = useState('All');
   const [hideNoWaste, setHideNoWaste] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [recordOpen, setRecordOpen] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -170,6 +173,17 @@ export default function WastagePage() {
   const totalWastageCost = filtered.reduce((s, w) => s + w.estimatedValue, 0);
   const linkedCount = filtered.filter((w) => w.linkedBatchCodes.length > 0).length;
 
+  useEffect(() => {
+    setPage(1);
+  }, [search, reasonFilter, restaurantFilter, hideNoWaste, scopeId]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginated = useMemo(
+    () => filtered.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filtered, safePage, pageSize]
+  );
+
   return (
     <AppLayout>
       <div className="flex items-start justify-between mb-6 flex-wrap gap-4">
@@ -291,7 +305,7 @@ export default function WastagePage() {
                   </td>
                 </tr>
               ) : (
-                filtered.map((w) => (
+                paginated.map((w) => (
                   <tr key={w.id}>
                     <td style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>{w.date}</td>
                     <td style={{ fontSize: 12, fontWeight: 500 }}>{w.restaurantName}</td>
@@ -334,6 +348,13 @@ export default function WastagePage() {
             </tbody>
           </table>
         </div>
+        <PaginationBar
+          totalItems={filtered.length}
+          page={safePage}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+        />
       </div>
 
       {recordOpen && (
