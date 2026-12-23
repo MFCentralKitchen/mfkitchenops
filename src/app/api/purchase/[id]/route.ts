@@ -43,6 +43,7 @@ export async function PATCH(
       poNumber?: string;
       vendor?: string;
       restaurant?: string;
+      restaurantId?: string;
       grnNumber?: string;
       receivedBy?: string;
       receivedTime?: string;
@@ -195,7 +196,16 @@ export async function PATCH(
         expiryDate: encodeFirestoreValue(l.expiryDate || ''),
         receivedBy: encodeFirestoreValue(body.receivedBy || session.name),
         receivedTime: encodeFirestoreValue(body.receivedTime || ''),
-        restaurant: encodeFirestoreValue(body.restaurant || 'Central Kitchen'),
+        restaurantId: encodeFirestoreValue(
+          session.roleKey !== 'superadmin' && session.restaurantId
+            ? session.restaurantId
+            : body.restaurantId || ''
+        ),
+        restaurant: encodeFirestoreValue(
+          session.roleKey !== 'superadmin' && session.restaurant
+            ? session.restaurant
+            : body.restaurant || 'Central Kitchen'
+        ),
         createdAt: encodeFirestoreValue(now),
       };
       await fetch(`${CK_FIRESTORE_BASE}/ck_stock_in`, {

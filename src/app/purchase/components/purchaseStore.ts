@@ -319,6 +319,7 @@ export function usePurchaseStore() {
           poNumber: target.poNumber,
           vendor: target.vendor,
           restaurant: target.restaurant,
+          restaurantId: (target as PurchaseOrder & { restaurantId?: string }).restaurantId,
           grnNumber: payload.grnNumber,
           receivedBy: payload.receivedBy,
           receivedTime: payload.receivedTime,

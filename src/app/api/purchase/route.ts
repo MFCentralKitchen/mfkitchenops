@@ -51,6 +51,7 @@ export async function GET() {
       return {
         id: String(d.id),
         poNumber: String(d.poNumber ?? d.id),
+        restaurantId: d.restaurantId ? String(d.restaurantId) : undefined,
         restaurant: String(d.restaurant ?? 'Central Kitchen'),
         vendor: String(d.vendor ?? 'Approved Supplier'),
         invoiceNo: String(d.invoiceNo ?? d.invoiceNumber ?? ''),

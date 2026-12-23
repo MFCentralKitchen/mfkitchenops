@@ -1437,7 +1437,7 @@ export async function getTrackingSnapshot(
     };
   });
 
-  const rawGrnRecords: UnifiedBatchRecord[] = stockInDocs.map((si) => {
+  const rawGrnRecords: UnifiedBatchRecord[] = stockInDocs.flatMap((si): UnifiedBatchRecord[] => {
     const uid = str(si.id);
     const batchCode = str(si.batchCode || si.invoiceNumber || uid.slice(0, 8)).trim();
     const invoiceNumber = str(si.invoiceNumber, 'GRN');
@@ -1447,6 +1447,24 @@ export async function getTrackingSnapshot(
     const disp = formatDisplayQty(num(si.quantityBase), baseUnitType);
     const linkedOrders =
       ordersByBatchDocId.get(uid) ?? ordersByBatchCode.get(batchCode) ?? [];
+
+    if (!isAll) {
+      const siRestId = str(si.restaurantId).trim();
+      const siRestName = str(si.restaurant).trim();
+      const hasExplicitOutlet =
+        Boolean(siRestId) ||
+        (Boolean(siRestName) &&
+          !['central kitchen', 'all', 'all restaurants', 'restaurant'].includes(
+            siRestName.toLowerCase()
+          ));
+      if (hasExplicitOutlet) {
+        if (!matchesSelectedScopeName(siRestName, siRestId || undefined, HOUNSLOW_USER_ID)) {
+          return [];
+        }
+      } else if (linkedOrders.length === 0) {
+        return [];
+      }
+    }
 
     const usedInBatches = productionRecords.filter((pb) =>
       pb.ingredientsUsed.some((ing) => ing.itemId === itemId)
@@ -1502,7 +1520,7 @@ export async function getTrackingSnapshot(
       str(si.itemName || ckItem?.name) || undefined
     );
 
-    return {
+    return [{
       uid,
       batchType: 'raw_grn',
       batchCode,
@@ -1524,7 +1542,7 @@ export async function getTrackingSnapshot(
       ingredientsUsed: [],
       packingResults: [],
       nodes,
-    };
+    }];
   });
 
   const existingRawCodes = new Set(rawGrnRecords.map((r) => `${r.batchCode}|${r.itemName.toLowerCase()}`));
