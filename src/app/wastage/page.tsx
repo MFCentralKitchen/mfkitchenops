@@ -1,20 +1,57 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import AppLayout from '@/components/AppLayout';
 import { Search, RefreshCw, Plus, X, Save } from 'lucide-react';
 import { toast } from 'sonner';
+import { useAuth } from '@/contexts/AuthContext';
 import { useHounslowTracking } from '@/lib/tracking/useHounslowTracking';
+import { HounslowWastageRow } from '@/lib/tracking/types';
 
 const WASTE_REASONS = ['Expired / Past Use-By', 'Spoilage / Temperature', 'Prep Trim / Cooking Loss', 'Damaged Packaging', 'Overproduction', 'Other'];
 
 export default function WastagePage() {
-  const { data, loading, error, refresh } = useHounslowTracking();
+  const { user, selectedRestaurantId } = useAuth();
+  const { data, loading: trackingLoading, error: trackingError, refresh } = useHounslowTracking();
+  const [liveWastage, setLiveWastage] = useState<HounslowWastageRow[]>([]);
+  const [wasteLoading, setWasteLoading] = useState(true);
+  const [wasteError, setWasteError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [reasonFilter, setReasonFilter] = useState('All');
+  const [restaurantFilter, setRestaurantFilter] = useState('All');
+  const [hideNoWaste, setHideNoWaste] = useState(false);
   const [recordOpen, setRecordOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  const isSuperAdmin = user?.roleKey === 'superadmin';
+  const scopeId = selectedRestaurantId || data?.restaurant?.id || 'all';
+
+  const loadWastage = useCallback(async () => {
+    setWasteLoading(true);
+    setWasteError(null);
+    try {
+      const res = await fetch(
+        `/api/wastage?restaurantId=${encodeURIComponent(scopeId || 'all')}`,
+        { cache: 'no-store' }
+      );
+      if (!res.ok) throw new Error('Failed to load wastage from Central Kitchen');
+      const json = (await res.json()) as { records?: HounslowWastageRow[] };
+      setLiveWastage(json.records ?? []);
+    } catch (e) {
+      setWasteError(e instanceof Error ? e.message : 'Unable to load wastage');
+    } finally {
+      setWasteLoading(false);
+    }
+  }, [scopeId]);
+
+  useEffect(() => {
+    void loadWastage();
+  }, [loadWastage]);
+
+  useEffect(() => {
+    setRestaurantFilter('All');
+  }, [scopeId]);
   const [form, setForm] = useState({
     sourceItemId: '',
     itemName: '',
@@ -62,7 +99,7 @@ export default function WastagePage() {
         }),
       });
       if (!res.ok) throw new Error('Failed to record wastage');
-      await refresh();
+      await Promise.all([refresh(), loadWastage()]);
       toast.success(`Wastage logged for ${form.itemName}`);
       setRecordOpen(false);
       setForm({
@@ -82,7 +119,28 @@ export default function WastagePage() {
     }
   };
 
-  const wastageData = data?.wastage ?? [];
+  const loading = wasteLoading || trackingLoading;
+  const error = wasteError || trackingError;
+
+  const wastageData = useMemo(() => {
+    const inv = data?.inventory ?? [];
+    return liveWastage.map((w) => {
+      const invMatch = inv.find(
+        (i) =>
+          (w.sourceItemId && (i.id === w.sourceItemId || i.ckItemId === w.sourceItemId || i.storefrontItemId === w.sourceItemId)) ||
+          i.name.trim().toLowerCase() === w.itemName.trim().toLowerCase()
+      );
+      const mergedCodes = Array.from(
+        new Set([...(w.linkedBatchCodes ?? []), ...(invMatch?.batchCodes ?? [])])
+      ).filter((c) => c && !c.startsWith('DEFICIT-'));
+      return { ...w, linkedBatchCodes: mergedCodes };
+    });
+  }, [liveWastage, data?.inventory]);
+
+  const restaurantOptions = useMemo(
+    () => ['All', ...Array.from(new Set(wastageData.map((w) => w.restaurantName))).sort()],
+    [wastageData]
+  );
 
   const reasons = useMemo(
     () => ['All', ...Array.from(new Set(wastageData.map((w) => w.reason)))],
@@ -92,18 +150,25 @@ export default function WastagePage() {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return wastageData.filter((w) => {
+      if (hideNoWaste && (w.itemType === 'no_waste' || w.reason.toLowerCase() === 'no waste')) {
+        return false;
+      }
+      const matchRest =
+        restaurantFilter === 'All' || w.restaurantName === restaurantFilter;
       const matchSearch =
         !q ||
         w.itemName.toLowerCase().includes(q) ||
         w.userName.toLowerCase().includes(q) ||
+        w.restaurantName.toLowerCase().includes(q) ||
+        w.description.toLowerCase().includes(q) ||
         w.linkedBatchCodes.some((c) => c.toLowerCase().includes(q));
       const matchReason = reasonFilter === 'All' || w.reason === reasonFilter;
-      return matchSearch && matchReason;
+      return matchRest && matchSearch && matchReason;
     });
-  }, [wastageData, search, reasonFilter]);
+  }, [wastageData, search, reasonFilter, restaurantFilter, hideNoWaste]);
 
   const totalWastageCost = filtered.reduce((s, w) => s + w.estimatedValue, 0);
-  const linkedCount = wastageData.filter((w) => w.linkedBatchCodes.length > 0).length;
+  const linkedCount = filtered.filter((w) => w.linkedBatchCodes.length > 0).length;
 
   return (
     <AppLayout>
@@ -111,11 +176,15 @@ export default function WastagePage() {
         <div>
           <h1 className="page-title">Wastage · {data?.restaurant.name ?? 'All Restaurants'}</h1>
           <p style={{ fontSize: 13.5, color: 'var(--muted-foreground)', marginTop: 4 }}>
-            Live wastage records for {data?.restaurant.name ?? 'All Restaurants'} linked to Central Kitchen batch codes
+            Complete waste records from Madras Central Kitchen for {data?.restaurant.name ?? 'all restaurants'} linked to batch codes
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <button className="btn-secondary" style={{ padding: '8px 12px' }} onClick={() => void refresh()}>
+          <button
+            className="btn-secondary"
+            style={{ padding: '8px 12px' }}
+            onClick={() => void Promise.all([refresh(), loadWastage()])}
+          >
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Sync Live Data
           </button>
           <button className="btn-primary" style={{ padding: '8px 14px' }} onClick={() => setRecordOpen(true)}>
@@ -128,7 +197,7 @@ export default function WastagePage() {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
         <div className="metric-card">
           <p className="label-text">Total Records</p>
-          <p className="metric-value">{wastageData.length}</p>
+          <p className="metric-value">{filtered.length}</p>
         </div>
         <div className="metric-card-alert">
           <p className="label-text">Total Wastage Value</p>
@@ -158,16 +227,38 @@ export default function WastagePage() {
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--muted-foreground)' }} />
           <input
             className="input-field pl-9"
-            placeholder="Search item, staff, or batch code..."
+            placeholder="Search item, staff, restaurant, notes, or batch code..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
+        {isSuperAdmin && restaurantOptions.length > 2 && (
+          <select
+            className="input-field"
+            style={{ width: 220 }}
+            value={restaurantFilter}
+            onChange={(e) => setRestaurantFilter(e.target.value)}
+          >
+            {restaurantOptions.map((r) => (
+              <option key={r} value={r}>
+                {r === 'All' ? 'All Restaurants & CK' : r}
+              </option>
+            ))}
+          </select>
+        )}
         <select className="input-field" style={{ width: 200 }} value={reasonFilter} onChange={(e) => setReasonFilter(e.target.value)}>
           {reasons.map((r) => (
             <option key={r}>{r}</option>
           ))}
         </select>
+        <label className="flex items-center gap-1.5 text-xs font-medium cursor-pointer" style={{ color: 'var(--muted-foreground)' }}>
+          <input
+            type="checkbox"
+            checked={hideNoWaste}
+            onChange={(e) => setHideNoWaste(e.target.checked)}
+          />
+          Hide &ldquo;No Waste&rdquo;
+        </label>
       </div>
 
       {/* Table */}
@@ -206,7 +297,10 @@ export default function WastagePage() {
                     <td style={{ fontSize: 12, fontWeight: 500 }}>{w.restaurantName}</td>
                     <td>
                       <div style={{ fontSize: 13, fontWeight: 600 }}>{w.itemName}</div>
-                      <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>{w.itemType}</div>
+                      <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>
+                        {w.itemType}
+                        {w.description ? ` · ${w.description}` : ''}
+                      </div>
                     </td>
                     <td style={{ fontSize: 12.5 }}>
                       {w.quantity} {w.unit}
